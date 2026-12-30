@@ -236,6 +236,8 @@ enum Message {
     StopPairing,
     Unlink(Service),
     AskNames(Route),
+    /// Báo lại khi đã làm xong mọi việc được giao trước đó.
+    Sync(Sender<()>),
     Named(IpAddr, String),
     /// Chưa hỏi được tên, thường vì mất mạng.
     NotAnswered(IpAddr),
@@ -360,6 +362,13 @@ impl Monitor {
     /// Hỏi tên các địa chỉ của một đường cũ. Tên hiện dần trong [`State::names`].
     pub fn ask_names(&self, route: &Route) {
         self.send(Message::AskNames(route.clone()));
+    }
+
+    /// Đợi cho mọi yêu cầu đã giao được làm xong. Việc cần tới mạng thì mới chỉ bắt đầu.
+    pub fn sync(&self) {
+        let (done, wait) = channel();
+        self.send(Message::Sync(done));
+        let _ = wait.recv();
     }
 
     fn send(&self, message: Message) {
@@ -545,6 +554,7 @@ impl Collector {
             Message::StopPairing => self.stop_pairing(),
             Message::Unlink(service) => self.unlink(service),
             Message::AskNames(route) => self.ask_names(&route),
+            Message::Sync(done) => _ = done.send(()),
             Message::Named(addr, name) => {
                 lock(&self.state).names.insert(addr, Some(name));
             }

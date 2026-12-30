@@ -18,6 +18,11 @@ pub struct Home {
 impl Home {
     /// Tạo `dir` nếu chưa có. Chỉ chủ máy đọc được, vì trong đó có mọi nơi họ theo dõi.
     pub fn open(dir: &Path) -> Result<Self, String> {
+        Self::claim(dir, "Chương trình đang chạy ở một cửa sổ khác. Hãy dùng cửa sổ đó.")
+    }
+
+    /// Như [`Self::open`], nhưng tự chọn lời báo khi thư mục đang có chương trình khác dùng.
+    pub fn claim(dir: &Path, taken: &str) -> Result<Self, String> {
         let broken = |error: io::Error| format!("Không dùng được thư mục {}: {error}", dir.display());
         let mut folder = DirBuilder::new();
         #[cfg(unix)]
@@ -27,7 +32,7 @@ impl Home {
         let lock = File::options().write(true).create(true).truncate(false).open(dir.join("lock")).map_err(broken)?;
         match lock.try_lock() {
             Ok(()) => Ok(Self { history: dir.join("history.db"), _lock: lock }),
-            Err(TryLockError::WouldBlock) => Err("Chương trình đang chạy ở một cửa sổ khác. Hãy dùng cửa sổ đó.".into()),
+            Err(TryLockError::WouldBlock) => Err(taken.into()),
             Err(TryLockError::Error(error)) => Err(broken(error)),
         }
     }
@@ -36,6 +41,9 @@ impl Home {
 /// Tên thư mục dữ liệu, và tên của nó trước bản 0.7.0, khi chương trình còn mang tên khác.
 const FOLDER: &str = "hopre";
 const OLD_FOLDER: &str = "pingplotter-advanced";
+/// Bản dòng lệnh dùng thư mục riêng, để hai bản chạy song song được trên một máy.
+#[cfg(target_os = "linux")]
+const CLI_FOLDER: &str = "hopre-cli";
 
 /// Thư mục dữ liệu của chương trình: `~/.local/share/hopre` trên Linux,
 /// `%LOCALAPPDATA%\hopre` trên Windows. `None` nếu không biết thư mục home ở đâu.
@@ -43,6 +51,12 @@ const OLD_FOLDER: &str = "pingplotter-advanced";
 pub fn data_dir() -> Option<PathBuf> {
     let parent = place(std::env::var_os(DATA_HOME.0), std::env::home_dir())?;
     Some(adopt(parent.join(FOLDER), parent.join(OLD_FOLDER)))
+}
+
+/// Thư mục dữ liệu của bản dòng lệnh khi người dùng tự chạy, không qua dịch vụ.
+#[cfg(target_os = "linux")]
+pub fn cli_data_dir() -> Option<PathBuf> {
+    Some(place(std::env::var_os(DATA_HOME.0), std::env::home_dir())?.join(CLI_FOLDER))
 }
 
 /// Đổi tên thư mục `old` thành `new` nếu lịch sử đo còn nằm ở `old`, rồi trả về thư mục cần dùng.
@@ -59,11 +73,12 @@ fn adopt(new: PathBuf, old: PathBuf) -> PathBuf {
 }
 
 /// Thư mục để cất các hình xuất ra, trong thư mục ảnh của người dùng.
+#[cfg(feature = "gui")]
 pub fn pictures_dir() -> Option<PathBuf> {
     Some(users_pictures().or_else(std::env::home_dir)?.join("HopRe"))
 }
 
-#[cfg(not(windows))]
+#[cfg(all(feature = "gui", not(windows)))]
 use dirs::picture_dir as users_pictures;
 
 /// Không nhờ `dirs`, vì thư viện đó làm tệp `.exe` cần `combase.dll`, mà Windows 7 không có.

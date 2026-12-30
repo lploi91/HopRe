@@ -10,6 +10,7 @@ use super::theme::{self, BODY, SMALL, bold, regular};
 use super::timeline::{self, Event, Stamp, Strip, Timeline};
 use super::{draw, targets, view};
 use crate::format::{capitalized, moment};
+use crate::health::{Health, port_health, port_words};
 use crate::history::{Comparison, History, Pick, Window};
 use crate::model::Millis;
 use crate::monitor::{Monitor, Target};
@@ -328,9 +329,9 @@ fn address(ui: &mut Ui, addr: &str) {
 
 /// Các cổng đang canh, trên cùng một dòng với tên đích.
 fn ports(ui: &mut Ui, target: &Target) {
-    let told = || target.ports.iter().map(|known| format!("{} {}", known.port, targets::port_words(known)));
+    let told = || target.ports.iter().map(|known| format!("{} {}", known.port, port_words(known)));
     let room = ui.available_width() - BUTTONS;
-    let Some(worst) = target.ports.iter().map(targets::port_health).max_by_key(targets::Health::severity).filter(|_| room > 50.0) else {
+    let Some(worst) = target.ports.iter().map(port_health).max_by_key(Health::severity).filter(|_| room > 50.0) else {
         return;
     };
     let names: Vec<String> = target.ports.iter().map(|known| known.port.to_string()).collect();

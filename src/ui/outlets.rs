@@ -1,9 +1,9 @@
 //! Phần "Báo tới" của trang cảnh báo: màn hình này, Zalo, Telegram.
 
-use super::connect::{Connect, handle};
+use super::connect::Connect;
 use super::targets;
 use super::theme::{BODY, bold, outlined};
-use crate::format;
+use crate::health::outlet_standing as standing;
 use crate::model::Millis;
 use crate::monitor::{Delivery, Monitor, Outlet, State};
 use crate::send::{Channel, Service};
@@ -128,30 +128,6 @@ fn name(channel: Channel) -> String {
     }
 }
 
-/// Nơi nhận này đang thế nào, và đó có phải là trục trặc không.
-fn standing(channel: Channel, outlet: &Outlet, now: Millis) -> (bool, String) {
-    let Outlet { is_on, link, waiting, latest } = outlet;
-    let whom = match (channel, link) {
-        (Channel::Bot(service), Some(link)) => format!("Gửi cho {} qua {}", link.name, handle(service, &link.bot)),
-        (Channel::Bot(_), None) => return (false, "Chưa nối".into()),
-        (Channel::Desktop, _) => "Hiện ở góc màn hình".into(),
-    };
-    match latest {
-        Some(Delivery::Trying) => (false, "Đang gửi thử…".into()),
-        Some(Delivery::Failed { reason, is_final }) => {
-            let rest = match (waiting, is_final) {
-                (0, _) => String::new(),
-                (_, false) => format!(" {waiting} việc đang đợi, sẽ tự gửi lại."),
-                (_, true) => format!(" {waiting} việc đang đợi."),
-            };
-            (true, format!("Chưa gửi được: {reason}.{rest}"))
-        }
-        _ if !is_on => (false, format!("{whom}, đang tắt")),
-        Some(Delivery::Arrived(at)) => (false, format!("{whom}, tin gần nhất lúc {}", format::moment(*at, now))),
-        None => (false, whom),
-    }
-}
-
 /// Trả về `false` khi hỏi xong.
 fn confirm_unlink(ui: &Ui, monitor: &Monitor, service: Service, outlet: &Outlet) -> bool {
     let mut is_open = outlet.link.is_some();
@@ -172,30 +148,4 @@ fn confirm_unlink(ui: &Ui, monitor: &Monitor, service: Service, outlet: &Outlet)
         });
     });
     is_open && !modal.should_close()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::monitor::Link;
-
-    #[test]
-    fn standing_is_told() {
-        let told = |channel, is_on, waiting, latest| {
-            let link = (channel != Channel::Desktop).then(|| Link { bot: "baomang_bot".into(), name: "Lan Trần".into() });
-            standing(channel, &Outlet { is_on, link, waiting, latest }, 0)
-        };
-        let telegram = Channel::Bot(Service::Telegram);
-        assert_eq!(told(Channel::Desktop, true, 0, None), (false, "Hiện ở góc màn hình".into()));
-        assert_eq!(told(telegram, true, 0, None), (false, "Gửi cho Lan Trần qua @baomang_bot".into()));
-        assert_eq!(told(telegram, false, 0, None), (false, "Gửi cho Lan Trần qua @baomang_bot, đang tắt".into()));
-        let arrived = told(Channel::Bot(Service::Zalo), true, 0, Some(Delivery::Arrived(0))).1;
-        assert_eq!(arrived, format!("Gửi cho Lan Trần qua baomang_bot, tin gần nhất lúc {}", format::moment(0, 0)));
-        let failed = |is_final| Some(Delivery::Failed { reason: "không có mạng".into(), is_final });
-        assert_eq!(told(telegram, true, 3, failed(false)), (true, "Chưa gửi được: không có mạng. 3 việc đang đợi, sẽ tự gửi lại.".into()));
-        assert_eq!(told(telegram, true, 3, failed(true)), (true, "Chưa gửi được: không có mạng. 3 việc đang đợi.".into()));
-        assert_eq!(told(telegram, true, 0, failed(true)), (true, "Chưa gửi được: không có mạng.".into()));
-        assert_eq!(told(telegram, true, 0, Some(Delivery::Trying)), (false, "Đang gửi thử…".into()));
-        assert_eq!(standing(telegram, &Outlet::default(), 0), (false, "Chưa nối".into()));
-    }
 }

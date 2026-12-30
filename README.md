@@ -4,6 +4,8 @@ Theo dõi traceroute tới nhiều đích cùng lúc, trên Ubuntu và Windows. 
 
 Có sự cố thì chương trình báo lên màn hình, Zalo hoặc Telegram. Đồ thị của một giờ, một ngày hay cả tháng xuất được thành hình để gửi cho nhà mạng.
 
+Máy chủ Linux không có màn hình thì dùng [`hopre-cli`](#chạy-trên-máy-chủ-linux), chạy nền và điều khiển bằng dòng lệnh.
+
 Trước bản 0.7.0, chương trình mang tên khác. HopRe tự dọn lịch sử đo và cài đặt của bản cũ sang trong lần mở đầu tiên. Hãy đóng bản cũ trước, và từ đó đừng mở lại nó, vì nó sẽ bắt đầu một lịch sử trống.
 
 ![Màn hình chính](docs/man-hinh.png)
@@ -52,6 +54,46 @@ cargo run --release
 Lần đầu biên dịch mất vài phút. Chương trình không cần sudo. Màn hình nền dùng X11 thì cần thêm gói `libxkbcommon-x11-0`.
 
 Muốn mở từ menu ứng dụng thì chạy `scripts/install.sh`. Kịch bản này chỉ chép ba tệp vào `~/.local`; gỡ bằng `scripts/install.sh --remove`.
+
+## Chạy trên máy chủ Linux
+
+`hopre-cli` đo suốt ngày đêm như một dịch vụ, không cần màn hình. Đóng SSH hay khởi động lại máy thì nó vẫn chạy tiếp. Tệp chạy không cần thêm thư viện nào nên dùng được trên hầu hết các bản Linux, kể cả bản cũ như CentOS 7 và Ubuntu 16.04.
+
+| `uname -m` hiện | Gói |
+|---|---|
+| `x86_64` | `hopre-cli-0.8.0-linux-x86_64.tar.gz` |
+| `aarch64` | `hopre-cli-0.8.0-linux-aarch64.tar.gz` |
+
+```bash
+tar xzf hopre-cli-0.8.0-linux-x86_64.tar.gz
+cd hopre-cli-0.8.0-linux-x86_64
+sudo ./install.sh
+```
+
+Đăng xuất rồi đăng nhập lại, từ đó gõ lệnh không cần `sudo`. Tài khoản khác muốn dùng thì thêm vào nhóm `hopre`: `sudo usermod -aG hopre TÊN`.
+
+```bash
+hopre-cli add vnexpress.net 1.1.1.1     # theo dõi thêm; -6 để đo qua IPv6
+hopre-cli list                          # mọi đích
+hopre-cli watch vnexpress.net           # bảng hop, tự cập nhật mỗi giây
+hopre-cli changes vnexpress.net         # đường cũ và đường mới cạnh nhau
+hopre-cli alert vnexpress.net slow 100  # báo khi độ trễ quá 100 ms
+hopre-cli alert vnexpress.net tcp:443   # canh một cổng
+hopre-cli bot link zalo                 # gửi cảnh báo qua Zalo, hoặc telegram
+hopre-cli report --day --ago 1          # báo cáo HTML của hôm qua; thêm --csv để lấy bảng số
+hopre-cli help                          # mọi lệnh
+```
+
+- Quy tắc cảnh báo, cách nhận ra đổi đường và nội dung báo cáo giống hệt bản có màn hình. Bản này không xuất hình PNG và không hiện thông báo trên màn hình.
+- Báo cáo được lưu vào thư mục đang đứng, thuộc về người gõ lệnh.
+- Dịch vụ chạy bằng tài khoản riêng `hopre`, không phải root. Nếu hệ điều hành chưa cho tài khoản đó gửi ping, trình cài thêm nhóm `hopre` vào `net.ipv4.ping_group_range`, ghi ở `/etc/sysctl.d/60-hopre.conf`.
+- Lịch sử và mã bot nằm ở `/var/lib/hopre`. Không dùng chung với bản có màn hình.
+- Nâng cấp: giải nén gói mới rồi chạy lại `sudo ./install.sh`. Gỡ: `sudo ./install.sh --remove`, lịch sử vẫn được giữ lại.
+- Dịch vụ không chạy thì xem lý do bằng `sudo journalctl -u hopre`, trên Alpine là `sudo cat /var/log/hopre.log`.
+- Không cài cũng chạy được: `./hopre-cli run` ở một terminal, gõ lệnh ở terminal khác. Dữ liệu khi đó ở `~/.local/share/hopre-cli`.
+- Gửi cảnh báo cần gói `ca-certificates`. Hầu hết các bản Linux có sẵn gói này.
+
+Dựng hai gói từ mã nguồn cần Rust và [zig](https://ziglang.org/download): `scripts/build-cli.sh`, kết quả ở `dist/`.
 
 ## Đọc màn hình
 
@@ -177,11 +219,12 @@ Làm như Zalo, nhưng tạo bot bằng cách nhắn `/newbot` cho *@BotFather*.
 
 ## Nên biết
 
-- Chương trình chỉ đo, ghi và báo khi cửa sổ đang mở. Thu nhỏ hay che cửa sổ thì vẫn chạy tiếp.
+- Bản có màn hình chỉ đo, ghi và báo khi cửa sổ đang mở. Thu nhỏ hay che cửa sổ thì vẫn chạy tiếp.
 - Theo dõi nhiều đích thì mọi vòng đo đều đi qua vài router đầu tiên, và router thường giới hạn số ping nó trả lời. Các hop đầu vì vậy có thể hiện mất gói màu xám. Tăng **Đo mỗi** thì sẽ bớt.
 - Đo IPv6 cần nhà mạng và router đã bật IPv6. Chưa có thì đích đó báo là máy không có đường ra IPv6, các đích IPv4 không bị ảnh hưởng.
 - Trên Windows, phần đo IPv6 chưa chạy thử được lần nào, vì Wine không có hàm gửi ping IPv6.
 - Bản 0.5.0 đổi cách ghi lịch sử. Đã mở bằng bản này thì các bản cũ hơn không đọc được lịch sử nữa.
+- `hopre-cli` đã được cài và chạy thử trong máy ảo Debian 12, Ubuntu 16.04, CentOS 7, Rocky Linux 9, Fedora 45, openSUSE Leap 15.6, Arch và Alpine 3.22. Bản cho chip ARM mới được thử trên Alpine giả lập, chưa thử trên máy ARM thật.
 - Bản Windows mới được thử bằng Wine trên Ubuntu, chưa thử trên máy Windows thật.
 - Dữ liệu chỉ nằm trên máy đang chạy: `~/.local/share/hopre` trên Ubuntu, `%LOCALAPPDATA%\hopre` trên Windows. Số đo chi tiết giữ 7 ngày, khoảng 30 MB mỗi đích nếu đo 2,5 giây một lần, đích IPv6 thì khoảng gấp đôi. Bản tóm tắt từng phút giữ 13 tháng, khoảng 6 MB mỗi đích mỗi tháng. Các lần đổi đường được giữ cho tới khi xoá đích.
 - Nhật ký cảnh báo giữ 13 tháng, trang **Cảnh báo** hiện 500 sự việc gần nhất.
@@ -195,6 +238,7 @@ Chỉ theo dõi máy của bạn, máy bạn được phép theo dõi, hoặc d�
 
 ```bash
 cargo test                # tất cả, khoảng 20 giây sau khi biên dịch
+cargo test --lib --no-default-features --features cli    # riêng phần của hopre-cli
 cargo test --test lab     # đổi đường, router chết, rút dây và cổng hỏng, bằng gói tin thật trong mạng ảo
 PICTURES=/tmp cargo test --test ui pictures -- --ignored    # dựng ảnh mọi trang để xem bằng mắt, hơn một phút
 ```
@@ -218,8 +262,10 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine cargo test --lib --target x86_64-
 | `src/report.rs`, `src/stats.rs` | Tính số liệu cho đồ thị và cho hình xuất ra |
 | `src/report` | Ghi tệp HTML và CSV |
 | `src/main.rs`, `src/home.rs` | Mở cửa sổ, nơi cất dữ liệu, chặn mở hai lần |
+| `src/health.rs` | Kết luận tốt, cần chú ý hay kém, dùng chung cho cả hai bản |
 | `src/ui` | Giao diện |
-| `build.rs`, `scripts` | Gắn biểu tượng cho tệp `.exe`, dựng bản Windows, cài vào menu Ubuntu |
+| `src/cli`, `src/bin/hopre-cli.rs` | Bản dòng lệnh: dịch vụ, các lệnh, bảng chữ |
+| `build.rs`, `scripts` | Gắn biểu tượng cho tệp `.exe`, dựng bản Windows và bản dòng lệnh, cài vào menu Ubuntu hoặc thành dịch vụ |
 
 ## Tác giả
 

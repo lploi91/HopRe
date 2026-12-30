@@ -1,8 +1,8 @@
 //! Thông báo trên màn hình máy này. Mỗi hệ điều hành có một cách làm.
 
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "gui", target_os = "linux"))]
 mod linux;
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "gui", target_os = "linux"))]
 pub use linux::{Desktop, LONGEST};
 
 #[cfg(windows)]
@@ -10,7 +10,24 @@ mod windows;
 #[cfg(windows)]
 pub use windows::{Desktop, LONGEST};
 
-#[cfg(test)]
+/// Bản dòng lệnh không có màn hình để hiện thông báo.
+#[cfg(not(any(feature = "gui", windows)))]
+mod none {
+    pub const LONGEST: usize = 500;
+
+    #[derive(Default)]
+    pub struct Desktop;
+
+    impl Desktop {
+        pub fn show(&self, _title: &str, _body: &str) -> Result<(), String> {
+            Err("bản dòng lệnh không hiện được thông báo trên màn hình".into())
+        }
+    }
+}
+#[cfg(not(any(feature = "gui", windows)))]
+pub use none::{Desktop, LONGEST};
+
+#[cfg(all(test, any(feature = "gui", windows)))]
 mod tests {
     use super::*;
 

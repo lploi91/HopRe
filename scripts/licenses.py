@@ -8,7 +8,7 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TARGETS = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-gnu", "i686-win7-windows-gnu"]
+TARGETS = ["x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "x86_64-pc-windows-gnu", "i686-win7-windows-gnu"]
 # Các thư viện mà thư viện chuẩn của Rust mang theo vào tệp chạy. Mã nguồn có sau khi chạy `rustup component add rust-src`.
 IN_STD = re.compile(r"(addr2line|adler2|cfg-if|gimli|hashbrown|libc|memchr|miniz_oxide|object|rustc-demangle)-[0-9]")
 MINGW = Path("/usr/share/doc/mingw-w64-common/copyright")
@@ -60,6 +60,10 @@ def main():
             for text in dict.fromkeys(notices(folder)):
                 owners[text].append(f"{folder.name} (trong thư viện chuẩn của Rust)")
     owners[MINGW.read_text().strip()].append("mingw-w64 (chỉ có trong bản Windows)")
+    # Hai thư viện C mà tệp tĩnh của hopre-cli mang theo thay cho thư viện của máy.
+    owners[(ROOT / "assets/licenses/musl.txt").read_text().strip()].append("musl (chỉ có trong hopre-cli)")
+    unwind = rust / "lib/rustlib/src/rust/src/llvm-project/libunwind/LICENSE.TXT"
+    owners[unwind.read_text().strip()].append("libunwind của LLVM (chỉ có trong hopre-cli)")
     rule = "=" * 80
     parts = [
         "HopRe dùng các thư viện dưới đây. Mỗi thư viện thuộc về tác giả của nó và theo giấy phép ghi bên cạnh.\n"

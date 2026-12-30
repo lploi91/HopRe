@@ -5,6 +5,7 @@ use super::theme::{BODY, Palette, SMALL, bold, outlined, palette, regular};
 use super::{Jump, draw, targets};
 use crate::alert::{EventRow, Limit, Rules, Topic};
 use crate::format::{self, capitalized};
+use crate::health::{port_health, port_words};
 use crate::model::{Millis, Port};
 use crate::monitor::{Monitor, PortState, State, Target};
 use egui::{
@@ -214,12 +215,12 @@ fn limit(ui: &mut Ui, limit: &mut Limit, (what, unit): (&str, &str), range: Rang
 fn chip(ui: &mut Ui, known: &PortState, host: &str) -> bool {
     const HEIGHT: f32 = 26.0;
     let palette = palette(ui);
-    let (name, words) = (known.port.to_string(), targets::port_words(known));
+    let (name, words) = (known.port.to_string(), port_words(known));
     let text = ui.painter().layout_no_wrap(name.clone(), regular(BODY), palette.ink);
     let (rect, response) = ui.allocate_exact_size(vec2(text.size().x + 45.0, HEIGHT), Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("Cổng {name} của {host}: {words}")));
     ui.painter().rect_filled(rect, 5.0, palette.hover);
-    targets::port_health(known).paint(ui.painter(), pos2(rect.left() + 13.0, rect.center().y), palette);
+    port_health(known).paint(ui.painter(), pos2(rect.left() + 13.0, rect.center().y), palette);
     ui.painter().galley(pos2(rect.left() + 24.0, rect.center().y - text.size().y / 2.0), text, palette.ink);
     response.on_hover_text(capitalized(&words));
 

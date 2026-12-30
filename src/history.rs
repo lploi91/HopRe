@@ -1,6 +1,7 @@
 //! So sánh đường đi ở hai thời điểm, và các truy vấn dài chạy ngoài luồng giao diện.
 
 use crate::alert::EventRow;
+use crate::format;
 use crate::model::{Millis, Round, now_ms};
 use crate::route::Route;
 use crate::route::diff::{Row, align};
@@ -60,6 +61,42 @@ pub fn compare(store: &Store, target: i64, pick: Pick) -> Result<Option<Comparis
     };
     let rows = align(&a.route, &b.route);
     Ok(Some(Comparison { a, b, rows }))
+}
+
+/// Độ trễ và mất gói tới đích thay đổi thế nào. `None` nếu một bên không có số đo tới đích.
+pub fn effect(comparison: &Comparison) -> Option<String> {
+    let (before, after) = (arrival(&comparison.a)?, arrival(&comparison.b)?);
+    let latency = match (before.0, after.0) {
+        (None, None) => return Some("Đích không trả lời ở cả hai đường.".into()),
+        (Some(_), None) => return Some("Đích không còn trả lời.".into()),
+        (None, Some(now)) => format!("Đích trả lời lại, độ trễ {} ms.", format::ms(now)),
+        (Some(old), Some(new)) => {
+            let (from, to, gap) = (format::ms(old), format::ms(new), format::ms(old.abs_diff(new)));
+            // Chênh lệch nhỏ cỡ này thì hai lần đo trên cùng một đường cũng có.
+            if old.abs_diff(new) < (old / 33).max(500) {
+                format!("Độ trễ tới đích gần như không đổi ({to} ms).")
+            } else if new > old {
+                format!("Tới đích chậm hơn {gap} ms (từ {from} lên {to} ms).")
+            } else {
+                format!("Tới đích nhanh hơn {gap} ms (từ {from} xuống {to} ms).")
+            }
+        }
+    };
+    let (from, to) = (format::percent(before.1), format::percent(after.1));
+    let loss = if from == to {
+        if after.1 == 0.0 { "Không mất gói.".into() } else { format!("Mất gói vẫn là {to}.") }
+    } else if after.1 > before.1 {
+        format!("Mất gói tăng từ {from} lên {to}.")
+    } else {
+        format!("Mất gói giảm từ {from} xuống {to}.")
+    };
+    Some(format!("{latency} {loss}"))
+}
+
+/// Độ trễ trung bình tới đích và tỉ lệ mất gói. `None` nếu không có số đo.
+fn arrival(side: &Side) -> Option<(Option<u32>, f32)> {
+    let end = side.stats.get(side.route.hops.len().checked_sub(1)?).filter(|stats| stats.sent > 0)?;
+    Some(if side.route.reached { (end.avg_us, end.loss()) } else { (None, 1.0) })
 }
 
 fn at_end(store: &Store, target: i64, row: &RouteRow, end: End) -> Result<Side> {

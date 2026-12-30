@@ -6,10 +6,11 @@ use super::graph::Subject;
 use super::hops::{self, HopRow, Names};
 use super::period::Period;
 use super::sheet::Wanted;
-use super::targets::{self, Health};
+use super::targets;
 use super::theme::{BODY, SMALL, bold, palette, regular};
 use super::{draw, timeline, view};
 use crate::format::{self, capitalized, moment, time_ticks};
+use crate::health::{Health, standing};
 use crate::model::Millis;
 use crate::monitor::{Monitor, Target};
 use crate::route::diff::{RowKind, align};
@@ -149,7 +150,7 @@ impl Card<'_> {
         let silent = HopStats { lost: silent.sent, ..silent };
         let destination = if reached { rows.last().map(|row| &row.stats) } else { Some(&silent) };
 
-        let (health, status) = targets::standing(target, now);
+        let (health, status) = standing(target, now);
         let act = self.header(ui, verdict(&health, destination, target), destination, &status);
         if matches!(health, Health::Stuck(_)) || target.ports.iter().any(|port| port.is_down) {
             targets::problem(ui, &status);

@@ -3,6 +3,7 @@
 use super::targets;
 use super::theme::{bold, outlined};
 use crate::format::capitalized;
+use crate::health::handle;
 use crate::monitor::{Monitor, Pairing, Step};
 use crate::send::Service;
 use egui::{Button, Id, Key, Modal, Modifiers, RichText, Role, ScrollArea, Spinner, TextEdit, Ui, WidgetInfo, vec2};
@@ -137,12 +138,4 @@ fn waiting(ui: &mut Ui, what: &str) {
         ui.add(Spinner::new().size(14.0));
         ui.label(RichText::new(what).weak());
     });
-}
-
-/// Tên bot như người dùng thấy ở dịch vụ đó.
-pub fn handle(service: Service, bot: &str) -> String {
-    match service {
-        Service::Zalo => bot.to_owned(),
-        Service::Telegram => format!("@{bot}"),
-    }
 }

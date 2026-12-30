@@ -4,11 +4,11 @@ use super::export::Request;
 use super::graph::{self, Subject};
 use super::period::{self, Draft, LENGTHS, Length, Period};
 use super::sheet::Wanted;
-use super::targets;
 use super::theme::palette;
 use super::timeline::{self, Event, Stamp, Strip, Timeline};
 use super::view::{self, Source};
 use crate::format::{self, capitalized};
+use crate::health::standing;
 use crate::history::{History, Window};
 use crate::model::Millis;
 use crate::monitor::{Monitor, State, Target};
@@ -235,7 +235,7 @@ fn title(ui: &mut Ui, panel: &mut Panel, shown: &Shown, strip: &Strip, state: &S
     graph::title(ui, switch, |ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         if let Some(target) = shown.target {
-            let (health, status) = targets::standing(target, now);
+            let (health, status) = standing(target, now);
             let (spot, response) = ui.allocate_exact_size(vec2(14.0, 20.0), Sense::hover());
             health.paint(ui.painter(), spot.center(), palette(ui));
             response.on_hover_text(status);
