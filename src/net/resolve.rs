@@ -136,11 +136,13 @@ pub fn name_of(addr: IpAddr) -> io::Result<Option<String>> {
     }
 }
 
-/// Bỏ những câu trả lời không phải là tên: chính địa chỉ đó, hoặc `localhost` mà nhà mạng đặt cho router của họ.
+/// Bỏ những câu trả lời không phải là tên: chính địa chỉ đó, `localhost` mà nhà mạng đặt cho router của họ, hoặc chữ có ký tự
+/// lạ. Chủ của địa chỉ tự đặt tên này, nên có thể cài vào đó mã điều khiển terminal hay lời đánh lừa.
 fn meaningful(addr: IpAddr, name: String) -> Option<String> {
     let is_address = name.parse::<IpAddr>().is_ok();
     let is_placeholder = !addr.is_loopback() && name.split('.').next() == Some("localhost");
-    (!is_address && !is_placeholder).then_some(name)
+    let is_plain = !name.is_empty() && name.chars().all(|letter| letter.is_ascii_alphanumeric() || "-_./".contains(letter));
+    (is_plain && !is_address && !is_placeholder).then_some(name)
 }
 
 #[cfg(test)]
@@ -154,6 +156,10 @@ mod tests {
         assert_eq!(kept("core1.nhamang.vn"), Some("core1.nhamang.vn".into()));
         assert_eq!(kept("203.0.113.9"), None, "không có tên thì hệ điều hành trả lại chính địa chỉ đó");
         assert_eq!([kept("localhost"), kept("localhost.localdomain")], [None, None], "có nhà mạng đặt tên này cho mọi router");
+        for hostile in ["a\u{1b}[2J.vn", "a.vn\nb", "192.0.2.1 vẫn tốt", "\u{202e}nv.a", "=1+1", "<b>", ""] {
+            assert_eq!(kept(hostile), None, "{hostile:?}: chủ của địa chỉ đặt tên gì cũng được");
+        }
+        assert_eq!(kept("9.0/25.113_a-b.vn"), Some("9.0/25.113_a-b.vn".into()));
         assert_eq!(meaningful(IpAddr::V4(Ipv4Addr::LOCALHOST), "localhost".into()), Some("localhost".into()));
     }
 

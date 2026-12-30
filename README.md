@@ -34,6 +34,8 @@ Không rõ máy thuộc loại nào thì dùng tệp thứ hai, vì nó chạy �
 
 Tệp chưa có chữ ký số nên lần đầu Windows có thể hiện bảng *Windows protected your PC*. Bấm **More info**, rồi **Run anyway**.
 
+Nên để tệp trong một thư mục riêng, đừng mở ngay trong *Downloads*. Windows nạp cả những tệp `.dll` nằm cạnh chương trình, mà *Downloads* là nơi dễ lẫn tệp lạ.
+
 Chương trình tự vẽ bằng CPU nên không cần card đồ họa hay trình điều khiển nào, chạy được cả trên máy cũ, máy ảo và máy điều khiển từ xa.
 
 Nếu máy nào vẫn không mở được:

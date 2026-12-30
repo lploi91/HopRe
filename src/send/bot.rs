@@ -16,6 +16,8 @@ pub const LONGEST: usize = 2000;
 const PATIENCE: Duration = Duration::from_secs(20);
 /// Mỗi lần hỏi có ai nhắn cho bot không thì máy chủ giữ máy chừng này giây.
 const LISTEN_SECONDS: u64 = 5;
+/// Máy chủ bắt đợi lâu hơn chừng này thì cứ thử lại sớm hơn.
+const LONGEST_WAIT: Duration = Duration::from_secs(24 * 3600);
 /// Hết hạn mức tin của tháng thì lâu lâu mới thử lại.
 const QUOTA_WAIT: Duration = Duration::from_secs(3600);
 
@@ -99,7 +101,7 @@ impl Client {
         }
         let code = answer["error_code"].as_i64().unwrap_or_else(|| reply.status().as_u16().into());
         let words = answer["description"].as_str().unwrap_or_default().replace(&token.0, "…");
-        let after = answer["parameters"]["retry_after"].as_u64().map(Duration::from_secs);
+        let after = answer["parameters"]["retry_after"].as_u64().map(|wait| Duration::from_secs(wait).min(LONGEST_WAIT));
         // Hỏi có ai nhắn không mà hết giờ thì chỉ là chưa có ai nhắn.
         if method == "getUpdates" && code == 408 { Ok(Value::Null) } else { Err(refusal(service, code, &words, after)) }
     }
@@ -347,6 +349,13 @@ mod tests {
                 server(vec![fine(json!([null, 7, {}, { "message": [] }, { "update_id": "x", "message": { "chat": {} } }]))]);
             assert_eq!(client.listen(service, &token(), &mut 0).unwrap(), []);
         }
+    }
+
+    #[test]
+    fn absurd_wait_is_shortened() {
+        let body = json!({ "ok": false, "error_code": 429, "description": "", "parameters": { "retry_after": u64::MAX } });
+        let Failure::Later { after: Some(after), .. } = ask(Service::Telegram, "200 OK", &body.to_string()).unwrap_err() else { panic!() };
+        assert_eq!(after, LONGEST_WAIT, "cộng một số quá lớn vào giờ hiện tại thì chương trình ngừng gửi hẳn");
     }
 
     #[test]

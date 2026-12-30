@@ -34,6 +34,8 @@ If you are not sure which one you have, use the second file: it runs on Windows 
 
 The files are not digitally signed, so Windows may show *Windows protected your PC* the first time. Click **More info**, then **Run anyway**.
 
+Keep the file in a folder of its own rather than opening it in *Downloads*. Windows also loads `.dll` files that sit next to a program, and *Downloads* is where unknown files easily end up.
+
 The program draws with the CPU, so it needs no graphics card or driver. It also works on old machines, virtual machines and over remote desktop.
 
 If it still does not open:

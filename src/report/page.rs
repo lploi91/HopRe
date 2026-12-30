@@ -43,6 +43,8 @@ pub fn write(store: &Store, sources: &[Source], range: &Range<Millis>, now: Mill
     };
     let mut page = String::new();
     write!(page, "<!doctype html>\n<html lang=\"{}\">\n<meta charset=\"utf-8\">\n", lang().code())?;
+    // Lớp chắn thứ hai, phòng khi có chữ nào lọt qua `escape`: trang này không được chạy mã hay lấy gì từ mạng.
+    writeln!(page, "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">")?;
     write!(
         page,
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>{}, {}</title>\n",
@@ -419,6 +421,7 @@ mod tests {
         has("https://github.com/lploi91");
         assert!(!page.contains("<script"), "tên máy trong DNS không được chạy thành mã");
         assert!(!page.contains("src="), "không lấy gì từ mạng");
+        has("content=\"default-src 'none'; style-src 'unsafe-inline'\"");
         assert_eq!(page.matches("class=\"hit\"").count(), 6, "20 giây một cột, không có cột trống");
     }
 

@@ -86,7 +86,10 @@ pub fn reveal(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     let mut command = {
         use std::os::windows::process::CommandExt;
-        let mut command = Command::new("explorer");
+        // Chỉ nêu tên thì Windows tìm trong thư mục của chương trình trước, mà chương trình thường nằm ở Downloads, nơi có thể
+        // có một `explorer.exe` giả.
+        let windows = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        let mut command = Command::new(windows.join("explorer.exe"));
         command.raw_arg(format!("/select,\"{}\"", path.display()));
         command
     };
