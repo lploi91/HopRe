@@ -1,7 +1,8 @@
 //! Nhận ra sự việc từ các số đo. Ở đây chỉ có quy tắc, không đụng tới đĩa hay mạng.
 
-use super::{Limit, News, Rules, Topic};
+use super::{Limit, News, OVER, Rules, Topic};
 use crate::format::{self, MINUTE};
+use crate::lang::{Lang, with_lang};
 use crate::model::{Millis, Port, Round};
 use crate::net::port::Outcome;
 use std::collections::VecDeque;
@@ -153,10 +154,10 @@ impl Gauge {
     }
 
     fn words(&self, average: u32) -> String {
-        match self.topic {
-            Topic::Loss => format!("{}, quá mức {}%", format::percent(average as f32 / 100_000.0), self.limit.value),
-            _ => format!("{} ms, quá mức {} ms", format::ms(average), self.limit.value),
-        }
+        with_lang(Lang::Vi, || match self.topic {
+            Topic::Loss => format!("{}{OVER}{}%", format::percent(average as f32 / 100_000.0), self.limit.value),
+            _ => format!("{} ms{OVER}{} ms", format::ms(average), self.limit.value),
+        })
     }
 
     fn stop(&mut self, last: Millis) -> Option<News> {

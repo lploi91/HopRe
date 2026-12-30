@@ -3,6 +3,7 @@
 use crate::model::{HopResult, Millis, ReplyKind, Round};
 use crate::route::Route;
 use crate::stats::{Bucket, Digest, HopStats, MINUTE, Minute, Minutes, Tally};
+use crate::{tr, trf};
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 use std::collections::HashMap;
@@ -112,16 +113,21 @@ pub struct Store {
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder).with_context(|| format!("Không tạo được thư mục {}", folder.display()))?;
+            std::fs::create_dir_all(folder)
+                .with_context(|| trf!("Không tạo được thư mục {}", "Cannot create the folder {}", folder.display()))?;
         }
-        let conn = Connection::open(path).with_context(|| format!("Không mở được {}", path.display()))?;
+        let conn = Connection::open(path).with_context(|| trf!("Không mở được {}", "Cannot open {}", path.display()))?;
         conn.busy_timeout(Duration::from_secs(5))?;
         // WAL cho phép giao diện đọc trong lúc luồng đo đang ghi.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         let version: i64 = conn.query_row("PRAGMA user_version", (), |row| row.get(0))?;
         if version > VERSION {
-            bail!("{} do một phiên bản mới hơn tạo ra, bản này không đọc được", path.display());
+            bail!(trf!(
+                "{} do một phiên bản mới hơn tạo ra, bản này không đọc được",
+                "{} was made by a newer version and cannot be read by this one",
+                path.display()
+            ));
         }
         conn.execute_batch(SCHEMA)?;
         let store = Self { conn };
@@ -163,7 +169,7 @@ impl Store {
         let mut targets = Vec::new();
         for row in rows {
             let (id, host, addr, interval_ms, paused) = row?;
-            let addr = addr.parse().with_context(|| format!("Địa chỉ hỏng trong dữ liệu: {addr}"))?;
+            let addr = addr.parse().with_context(|| trf!("Địa chỉ hỏng trong dữ liệu: {addr}", "Broken address in the data: {addr}"))?;
             targets.push(TargetRow { id, host, addr, interval_ms, paused });
         }
         Ok(targets)
@@ -174,7 +180,10 @@ impl Store {
         let known: Option<String> =
             self.conn.query_row("SELECT host FROM targets WHERE addr = ?1", [addr.to_string()], |row| row.get(0)).optional()?;
         if let Some(known) = known {
-            bail!("Địa chỉ {addr} đã có trong danh sách với tên “{known}”.");
+            bail!(trf!(
+                "Địa chỉ {addr} đã có trong danh sách với tên “{known}”.",
+                "The address {addr} is already in the list as “{known}”."
+            ));
         }
         let sql = "INSERT INTO targets(host, addr, interval_ms) VALUES(?1, ?2, ?3)";
         self.conn.execute(sql, (host, addr.to_string(), interval_ms))?;
@@ -219,7 +228,8 @@ impl Store {
         let mut round = Round { at: 0, hops: Vec::new() };
         while let Some(row) = rows.next()? {
             round.at = row.get(0)?;
-            decode_hops(row.get_ref(1)?.as_blob()?, &mut round.hops).context("Số đo trong dữ liệu bị hỏng")?;
+            decode_hops(row.get_ref(1)?.as_blob()?, &mut round.hops)
+                .context(tr!("Số đo trong dữ liệu bị hỏng", "A measurement in the data is broken"))?;
             visit(&round);
         }
         Ok(())
@@ -251,7 +261,8 @@ impl Store {
         let mut query = self.conn.prepare_cached(sql)?;
         let mut rows = query.query((target, from, to))?;
         while let Some(row) = rows.next()? {
-            let minute = decode_minute(row.get(0)?, row.get_ref(1)?.as_blob()?).context("Bản tóm tắt trong dữ liệu bị hỏng")?;
+            let minute = decode_minute(row.get(0)?, row.get_ref(1)?.as_blob()?)
+                .context(tr!("Bản tóm tắt trong dữ liệu bị hỏng", "A summary in the data is broken"))?;
             visit(&minute);
         }
         Ok(())
@@ -294,7 +305,7 @@ impl Store {
         let sql = "SELECT id, first, last, baseline, reached, hops FROM routes WHERE target = ?1 ORDER BY first, id";
         let mut query = self.conn.prepare_cached(sql)?;
         let rows = query.query_map([target], read_route)?;
-        rows.map(|row| row?.context("Đường đi trong dữ liệu bị hỏng")).collect()
+        rows.map(|row| row?.context(tr!("Đường đi trong dữ liệu bị hỏng", "A route in the data is broken"))).collect()
     }
 
     pub fn window_stats(&self, target: i64, from: Millis, to: Millis) -> Result<Vec<HopStats>> {
@@ -308,7 +319,7 @@ impl Store {
         let sql = format!("SELECT {} FROM routes WHERE id = ?1", column(end));
         let saved: Option<String> = self.conn.query_row(&sql, [row.id], |r| r.get(0)).optional()?.flatten();
         if let Some(text) = saved {
-            return decode_stats(&text).context("Số liệu tóm tắt trong dữ liệu bị hỏng");
+            return decode_stats(&text).context(tr!("Số liệu tóm tắt trong dữ liệu bị hỏng", "A statistics summary in the data is broken"));
         }
         let (from, to) = row.window(end);
         self.window_stats(target, from, to)

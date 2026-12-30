@@ -6,6 +6,7 @@ use super::theme::{BODY, Palette, SMALL, palette, regular};
 use crate::format::{self, Scale};
 use crate::route::{Route, RouteHop};
 use crate::stats::{HopStats, carried_loss};
+use crate::{tr, trf};
 use egui::{
     Align2, Painter, Pos2, Rangef, Rect, Response, RichText, Role, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
@@ -180,11 +181,11 @@ fn header(ui: &mut Ui, columns: &Columns, scale: Scale, palette: &Palette) {
         draw::text(&painter, Rect::from_x_y_ranges(x, rect.y_range()), align, label, regular(SMALL), palette.muted);
     };
     put(columns.hop, Align2::LEFT_CENTER, "Hop");
-    put(columns.addr, Align2::LEFT_CENTER, "Địa chỉ");
-    put(columns.name, Align2::LEFT_CENTER, "Tên máy");
-    put(columns.loss, Align2::RIGHT_CENTER, "Mất gói");
-    put(columns.last, Align2::RIGHT_CENTER, "Hiện tại");
-    put(columns.avg, Align2::RIGHT_CENTER, "Trung bình");
+    put(columns.addr, Align2::LEFT_CENTER, tr!("Địa chỉ", "Address"));
+    put(columns.name, Align2::LEFT_CENTER, tr!("Tên máy", "Host name"));
+    put(columns.loss, Align2::RIGHT_CENTER, tr!("Mất gói", "Packet loss"));
+    put(columns.last, Align2::RIGHT_CENTER, tr!("Hiện tại", "Latest"));
+    put(columns.avg, Align2::RIGHT_CENTER, tr!("Trung bình", "Average"));
     for (value, label) in scale.labels(columns.lane.span(), 52.0) {
         // Số cuối có thêm đơn vị nên dài, phải lùi vào trong.
         let (align, nudge) = if value < scale.top { (Align2::CENTER_CENTER, 0.0) } else { (Align2::RIGHT_CENTER, 12.0) };
@@ -264,7 +265,14 @@ fn paint(
                 draw::text(painter, cell(rest), Align2::LEFT_CENTER, format!("+{}", row.hop.others.len()), regular(SMALL), palette.muted);
             }
         }
-        None => _ = put(Rangef::new(columns.addr.min, columns.name.max), Align2::LEFT_CENTER, "không trả lời".into(), palette.muted),
+        None => {
+            _ = put(
+                Rangef::new(columns.addr.min, columns.name.max),
+                Align2::LEFT_CENTER,
+                tr!("không trả lời", "no reply").into(),
+                palette.muted,
+            )
+        }
     }
     if let Some(name) = name(names, row.hop.addr) {
         put(columns.name, Align2::LEFT_CENTER, name.to_owned(), palette.muted);
@@ -309,21 +317,24 @@ fn loss_bar(painter: &Painter, cell: Rect, loss: f32, carried: f32, palette: &Pa
 
 fn describe(index: usize, row: &HopRow, names: &Names) -> String {
     let number = index + 1;
-    let Some(addr) = row.hop.addr else { return format!("Hop {number}, không trả lời") };
+    let Some(addr) = row.hop.addr else { return trf!("Hop {number}, không trả lời", "Hop {number}, no reply") };
     let name = name(names, Some(addr)).map_or(String::new(), |name| format!(", {name}"));
     let (loss, average) = (format::percent(row.stats.loss()), format::ms_or_dash(row.stats.avg_us));
-    format!("Hop {number}, {addr}{name}, mất gói {loss}, trung bình {average} ms")
+    trf!(
+        "Hop {number}, {addr}{name}, mất gói {loss}, trung bình {average} ms",
+        "Hop {number}, {addr}{name}, packet loss {loss}, average {average} ms"
+    )
 }
 
 fn menu(response: &Response, row: &HopRow, names: &Names) {
     let Some(addr) = row.hop.addr else { return };
     response.context_menu(|ui| {
-        if ui.button("Chép địa chỉ").clicked() {
+        if ui.button(tr!("Chép địa chỉ", "Copy address")).clicked() {
             ui.copy_text(addr.to_string());
             ui.close();
         }
         if let Some(name) = name(names, Some(addr))
-            && ui.button("Chép tên máy").clicked()
+            && ui.button(tr!("Chép tên máy", "Copy host name")).clicked()
         {
             ui.copy_text(name.to_owned());
             ui.close();
@@ -335,32 +346,52 @@ fn details(ui: &mut Ui, index: usize, row: &HopRow, names: &Names, has_graph: bo
     let stats = &row.stats;
     let title = match row.hop.addr {
         Some(addr) => format!("Hop {}: {}", index + 1, name(names, Some(addr)).map_or(addr.to_string(), |name| format!("{name} ({addr})"))),
-        None => format!("Hop {}: router ở đây không trả lời", index + 1),
+        None => trf!("Hop {}: router ở đây không trả lời", "Hop {}: the router here does not reply", index + 1),
     };
     ui.label(RichText::new(title).strong());
     if !row.hop.others.is_empty() {
         let others: Vec<_> = row.hop.others.iter().map(IpAddr::to_string).collect();
-        ui.label(format!("Nhà mạng chia tải ở hop này, thỉnh thoảng {} trả lời thay.", others.join(", ")));
+        ui.label(trf!(
+            "Nhà mạng chia tải ở hop này, thỉnh thoảng {} trả lời thay.",
+            "The provider shares the load at this hop, sometimes {} replies instead.",
+            others.join(", ")
+        ));
     }
     if let (Some(least), Some(most)) = (stats.min_us, stats.max_us) {
-        ui.label(format!("Độ trễ thấp nhất {} ms, cao nhất {} ms", format::ms(least), format::ms(most)));
+        ui.label(trf!(
+            "Độ trễ thấp nhất {} ms, cao nhất {} ms",
+            "Lowest latency {} ms, highest {} ms",
+            format::ms(least),
+            format::ms(most)
+        ));
         if let Some(jitter) = stats.jitter_us {
-            ui.label(format!("Chênh nhau trung bình {} ms giữa hai lần đo", format::ms(jitter)));
+            ui.label(trf!(
+                "Chênh nhau trung bình {} ms giữa hai lần đo",
+                "Differs by {} ms on average from one probe to the next",
+                format::ms(jitter)
+            ));
         }
     }
     if stats.lost > 0 && row.hop.addr.is_some() {
-        ui.label(format!("Mất {} trong {} gói", stats.lost, stats.sent));
+        ui.label(trf!("Mất {} trong {} gói", "Lost {} of {} packets", stats.lost, stats.sent));
         if row.carried <= 0.0 {
-            ui.label("Các hop sau không mất gói, nên router này chỉ bớt trả lời chứ đường truyền vẫn tốt.");
+            ui.label(tr!(
+                "Các hop sau không mất gói, nên router này chỉ bớt trả lời chứ đường truyền vẫn tốt.",
+                "The hops after it lose nothing, so this router just replies less often and the connection is fine."
+            ));
         } else if row.carried < stats.loss() {
-            ui.label(format!("Phần mất thật, kéo dài tới đích, là {}.", format::percent(row.carried)));
+            ui.label(trf!(
+                "Phần mất thật, kéo dài tới đích, là {}.",
+                "The real loss, carried on to the target, is {}.",
+                format::percent(row.carried)
+            ));
         }
     }
     ui.label(
         RichText::new(if has_graph {
-            "Bấm để bỏ đồ thị của hop này"
+            tr!("Bấm để bỏ đồ thị của hop này", "Click to remove the graph of this hop")
         } else {
-            "Bấm để thêm đồ thị của hop này"
+            tr!("Bấm để thêm đồ thị của hop này", "Click to add the graph of this hop")
         })
         .weak(),
     );

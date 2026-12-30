@@ -11,6 +11,7 @@ use crate::route::diff::{RowKind, difference};
 use crate::send::{Channel, Service};
 use crate::stats::{HopStats, carried_loss, hop_stats};
 use crate::store::RouteRow;
+use crate::{tr, trf};
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::net::IpAddr;
@@ -42,15 +43,20 @@ fn changes(target: &Target) -> impl DoubleEndedIterator<Item = &RouteRow> {
 
 pub fn list(state: &State, now: Millis, paint: Paint) -> String {
     if state.targets.is_empty() {
-        return "Chưa theo dõi đích nào. Thêm bằng: hopre-cli add vnexpress.net\n".to_owned() + &troubles(state, paint);
+        return tr!(
+            "Chưa theo dõi đích nào. Thêm bằng: hopre-cli add vnexpress.net\n",
+            "No targets yet. Add one with: hopre-cli add example.com\n"
+        )
+        .to_owned()
+            + &troubles(state, paint);
     }
     let columns = [
-        ("ĐÍCH", Side::Left),
-        ("ĐỊA CHỈ", Side::Left),
-        ("TRẠNG THÁI", Side::Left),
-        ("HIỆN TẠI", Side::Right),
-        ("MẤT GÓI", Side::Right),
-        ("ĐỔI ĐƯỜNG", Side::Right),
+        (tr!("ĐÍCH", "TARGET"), Side::Left),
+        (tr!("ĐỊA CHỈ", "ADDRESS"), Side::Left),
+        (tr!("TRẠNG THÁI", "STATUS"), Side::Left),
+        (tr!("HIỆN TẠI", "LATEST"), Side::Right),
+        (tr!("MẤT GÓI", "LOSS"), Side::Right),
+        (tr!("ĐỔI ĐƯỜNG", "CHANGES"), Side::Right),
     ];
     let mut table = Table::new(&columns);
     let mut notes = String::new();
@@ -59,7 +65,7 @@ pub fn list(state: &State, now: Millis, paint: Paint) -> String {
         if let Health::Stuck(reason) = health {
             // Lý do thường dài cả câu, có khi kèm cách sửa.
             let _ = writeln!(notes, "{}", paint.dye(Tone::Bad, &format!("{}: {}", plain(&target.row.name()), plain(reason))));
-            words = "Không gửi được ping".into();
+            words = tr!("Không gửi được ping", "Cannot send pings").into();
         }
         let sent = target.recent.iter().filter(|round| round.at >= now - SPAN);
         let (all, lost) = sent.fold((0u32, 0u32), |(all, lost), round| (all + 1, lost + u32::from(round.destination_rtt().is_none())));
@@ -90,21 +96,21 @@ pub fn target(state: &State, target: &Target, now: Millis, paint: Paint) -> Stri
     if name != addr {
         let _ = write!(out, "  {addr}");
     }
-    let interval = format!("{}", f64::from(target.row.interval_ms) / 1000.0).replace('.', ",");
-    let _ = writeln!(out, "  {}  đo mỗi {interval} giây", paint.dye(tone(&health), &plain(&words)));
+    let interval = format::seconds(target.row.interval_ms);
+    let _ = writeln!(out, "{}", trf!("  {}  đo mỗi {interval} giây", "  {}  every {interval} s", paint.dye(tone(&health), &plain(&words))));
     let Some(current) = target.routes.last() else { return out + &ports(target, paint) };
 
     let (from, stats) = recent_stats(target, now);
-    let _ = writeln!(out, "{}\n", paint.dye(Tone::Muted, &format!("Số liệu tính từ {}", format::moment(from, now))));
+    let _ = writeln!(out, "{}\n", paint.dye(Tone::Muted, &trf!("Số liệu tính từ {}", "Data since {}", format::moment(from, now))));
     let columns = [
         ("HOP", Side::Right),
-        ("ĐỊA CHỈ", Side::Left),
-        ("TÊN MÁY", Side::Left),
-        ("MẤT GÓI", Side::Right),
-        ("HIỆN TẠI", Side::Right),
-        ("TB", Side::Right),
-        ("THẤP", Side::Right),
-        ("CAO", Side::Right),
+        (tr!("ĐỊA CHỈ", "ADDRESS"), Side::Left),
+        (tr!("TÊN MÁY", "HOST NAME"), Side::Left),
+        (tr!("MẤT GÓI", "LOSS"), Side::Right),
+        (tr!("HIỆN TẠI", "LATEST"), Side::Right),
+        (tr!("TB", "AVG"), Side::Right),
+        (tr!("THẤP", "MIN"), Side::Right),
+        (tr!("CAO", "MAX"), Side::Right),
         ("JITTER", Side::Right),
     ];
     let mut table = Table::new(&columns);
@@ -120,7 +126,7 @@ pub fn target(state: &State, target: &Target, now: Millis, paint: Paint) -> Stri
         let loss = if hop.addr.is_none() || stats.sent == 0 { "–".into() } else { format::percent(stats.loss()) };
         table.row([
             ((index + 1).to_string(), Tone::Plain),
-            hop.addr.map_or(("không trả lời".into(), Tone::Muted), |addr| {
+            hop.addr.map_or((tr!("không trả lời", "no reply").into(), Tone::Muted), |addr| {
                 (addr.to_string(), if is_destination { Tone::Strong } else { Tone::Plain })
             }),
             (hop_name(&state.names, hop.addr), Tone::Muted),
@@ -136,10 +142,14 @@ pub fn target(state: &State, target: &Target, now: Millis, paint: Paint) -> Stri
     out += &ports(target, paint);
     let count = changes(target).count();
     let told = match changes(target).next_back() {
-        None => "Chưa thấy đổi đường.".into(),
+        None => tr!("Chưa thấy đổi đường.", "No route changes seen yet.").into(),
         Some(last) => {
             let when = format::moment(last.first, now);
-            format!("Đã đổi đường {count} lần, gần nhất lúc {when}. Xem bằng: hopre-cli changes {}", target.row.host)
+            trf!(
+                "Đã đổi đường {count} lần, gần nhất lúc {when}. Xem bằng: hopre-cli changes {}",
+                "Route changes: {count}, latest {when}. See: hopre-cli changes {}",
+                target.row.host
+            )
         }
     };
     let _ = writeln!(out, "\n{}", plain(&told));
@@ -152,7 +162,7 @@ fn hop_name(names: &Names, addr: Option<IpAddr>) -> String {
 
 fn ports(target: &Target, paint: Paint) -> String {
     let line = |known: &crate::monitor::PortState| {
-        let text = format!("Cổng {} {}\n", known.port, plain(&port_words(known)));
+        let text = trf!("Cổng {} {}\n", "Port {} {}\n", known.port, plain(&port_words(known)));
         paint.dye(if known.is_down { Tone::Bad } else { Tone::Plain }, text.trim_end()) + "\n"
     };
     let lines: String = target.ports.iter().map(line).collect();
@@ -168,7 +178,7 @@ pub fn change(target: &Target, nth: usize) -> Option<i64> {
 pub fn route_changes(target: &Target, nth: usize, comparison: &Comparison, names: &Names, now: Millis, paint: Paint) -> String {
     /// Danh sách dài thì chỉ hiện chừng này lần, cùng lần đang xem.
     const MOST: usize = 10;
-    let mut table = Table::new(&[("LẦN", Side::Right), ("LÚC", Side::Left), ("", Side::Left)]);
+    let mut table = Table::new(&[(tr!("LẦN", "NO."), Side::Right), (tr!("LÚC", "TIME"), Side::Left), ("", Side::Left)]);
     let total = changes(target).count();
     for (index, row) in changes(target).rev().enumerate().filter(|(index, _)| *index < MOST || index + 1 == nth) {
         let tone = if index + 1 == nth { Tone::Strong } else { Tone::Plain };
@@ -180,23 +190,38 @@ pub fn route_changes(target: &Target, nth: usize, comparison: &Comparison, names
         let _ = writeln!(
             out,
             "{}",
-            paint.dye(Tone::Muted, &format!("Có tất cả {total} lần. Xem lần khác bằng: hopre-cli changes {} SỐ", plain(&target.row.host)))
+            paint.dye(
+                Tone::Muted,
+                &trf!(
+                    "Có tất cả {total} lần. Xem lần khác bằng: hopre-cli changes {} SỐ",
+                    "{total} changes in all. See another one with: hopre-cli changes {} NUMBER",
+                    plain(&target.row.host)
+                )
+            )
         );
     }
     let Comparison { a, b, rows } = comparison;
     let _ = write!(out, "\n{}. ", paint.dye(Tone::Strong, &difference(&a.route, &b.route, rows)));
-    let _ = writeln!(out, "{}\n", effect(comparison).unwrap_or_else(|| "Chưa đủ số đo ở cả hai phía để so sánh độ trễ.".into()));
+    let _ = writeln!(
+        out,
+        "{}\n",
+        effect(comparison).unwrap_or_else(|| tr!(
+            "Chưa đủ số đo ở cả hai phía để so sánh độ trễ.",
+            "Not enough measurements on both sides to compare latency."
+        )
+        .into())
+    );
 
     let columns = [
         ("HOP", Side::Right),
-        ("TRƯỚC", Side::Left),
+        (tr!("TRƯỚC", "BEFORE"), Side::Left),
         ("", Side::Left),
         ("HOP", Side::Right),
-        ("SAU", Side::Left),
-        ("MẤT TRƯỚC", Side::Right),
-        ("MẤT SAU", Side::Right),
-        ("MS TRƯỚC", Side::Right),
-        ("MS SAU", Side::Right),
+        (tr!("SAU", "AFTER"), Side::Left),
+        (tr!("MẤT TRƯỚC", "LOSS BEFORE"), Side::Right),
+        (tr!("MẤT SAU", "LOSS AFTER"), Side::Right),
+        (tr!("MS TRƯỚC", "MS BEFORE"), Side::Right),
+        (tr!("MS SAU", "MS AFTER"), Side::Right),
     ];
     let mut table = Table::new(&columns);
     // Tên máy bớt được, địa chỉ thì không.
@@ -206,15 +231,15 @@ pub fn route_changes(target: &Target, nth: usize, comparison: &Comparison, names
     for row in rows {
         let (mark, tone) = match row.kind {
             RowKind::Same => ("", Tone::Plain),
-            RowKind::Changed => ("đổi", Tone::Warning),
-            RowKind::Added => ("thêm", Tone::Warning),
-            RowKind::Removed => ("bớt", Tone::Warning),
+            RowKind::Changed => (tr!("đổi", "changed"), Tone::Warning),
+            RowKind::Added => (tr!("thêm", "added"), Tone::Warning),
+            RowKind::Removed => (tr!("bớt", "removed"), Tone::Warning),
             RowKind::Unknown => ("?", Tone::Muted),
         };
         let number = |index: Option<usize>| (index.map_or(String::new(), |index| (index + 1).to_string()), Tone::Plain);
         let hop = |side: &crate::history::Side, index: Option<usize>| {
             let Some(index) = index else { return (String::new(), tone) };
-            let Some(addr) = side.route.addr(index) else { return ("không trả lời".into(), Tone::Muted) };
+            let Some(addr) = side.route.addr(index) else { return (tr!("không trả lời", "no reply").into(), Tone::Muted) };
             let name = hop_name(names, Some(addr));
             // Tên chỉ cần ở chỗ khác nhau, để biết đường đã sang nhà mạng nào.
             let told = if row.kind == RowKind::Same || name.is_empty() { addr.to_string() } else { format!("{addr} ({name})") };
@@ -249,9 +274,14 @@ pub fn events(state: &State, most: usize, now: Millis, paint: Paint) -> String {
     let mut told: Vec<_> = state.events.iter().rev().filter_map(|event| Some((event, state.target(event.target)?))).take(most).collect();
     told.reverse();
     if told.is_empty() {
-        return "Chưa có sự việc nào.\n".into();
+        return tr!("Chưa có sự việc nào.\n", "No events yet.\n").into();
     }
-    let mut table = Table::new(&[("LÚC", Side::Left), ("ĐÍCH", Side::Left), ("SỰ VIỆC", Side::Left), ("", Side::Left)]);
+    let mut table = Table::new(&[
+        (tr!("LÚC", "TIME"), Side::Left),
+        (tr!("ĐÍCH", "TARGET"), Side::Left),
+        (tr!("SỰ VIỆC", "EVENT"), Side::Left),
+        ("", Side::Left),
+    ]);
     for (event, target) in told {
         let change = event.route().and_then(|route| target.change(route));
         let tone = match event.topic {
@@ -270,18 +300,18 @@ pub fn events(state: &State, most: usize, now: Millis, paint: Paint) -> String {
 }
 
 pub fn rules(target: &Target, paint: Paint) -> String {
-    let on = |on: bool| if on { ("bật".to_owned(), Tone::Good) } else { ("tắt".to_owned(), Tone::Muted) };
+    let on = |on: bool| if on { (tr!("bật", "on").to_owned(), Tone::Good) } else { (tr!("tắt", "off").to_owned(), Tone::Muted) };
     let rules = &target.rules;
-    let mut table = Table::new(&[("TÊN", Side::Left), ("", Side::Left), ("BÁO KHI", Side::Left)]);
+    let mut table = Table::new(&[(tr!("TÊN", "NAME"), Side::Left), ("", Side::Left), (tr!("BÁO KHI", "ALERT WHEN"), Side::Left)]);
     let mut add = |name: &str, state: (String, Tone), told: String| table.row([(name.into(), Tone::Strong), state, (told, Tone::Plain)]);
     let Limit { value: slow, .. } = rules.slow;
     let Limit { value: loss, .. } = rules.loss;
-    add("down", on(rules.down), "đích mất kết nối".into());
-    add("route", on(rules.route), "đường đi thay đổi".into());
-    add("slow", on(rules.slow.on), format!("độ trễ trung bình một phút quá {slow} ms"));
-    add("loss", on(rules.loss.on), format!("mất gói trong 5 phút quá {loss}%"));
+    add("down", on(rules.down), tr!("đích mất kết nối", "the target is down").into());
+    add("route", on(rules.route), tr!("đường đi thay đổi", "the route changes").into());
+    add("slow", on(rules.slow.on), trf!("độ trễ trung bình một phút quá {slow} ms", "one-minute average latency is over {slow} ms"));
+    add("loss", on(rules.loss.on), trf!("mất gói trong 5 phút quá {loss}%", "packet loss in 5 minutes is over {loss}%"));
     for known in &target.ports {
-        add(&known.port.code(), on(true), format!("cổng hỏng. Lần thử gần nhất: {}", port_words(known)));
+        add(&known.port.code(), on(true), trf!("cổng hỏng. Lần thử gần nhất: {}", "the port fails. Latest check: {}", port_words(known)));
     }
     format!("{}\n{}", paint.dye(Tone::Strong, &plain(&target.row.name())), table.render(paint))
 }
@@ -295,14 +325,14 @@ pub fn bots(state: &State, now: Millis, paint: Paint) -> String {
         let _ = writeln!(out, "{:<10}{words}", service.to_string());
     }
     if state.outlets.iter().all(|outlet| outlet.link.is_none()) {
-        out += "Nối bằng: hopre-cli bot link telegram\n";
+        out += tr!("Nối bằng: hopre-cli bot link telegram\n", "Connect one with: hopre-cli bot link telegram\n");
     }
     out + &troubles(state, paint)
 }
 
 /// Tình trạng gọn trong một câu, sau khi thêm đích.
 pub fn added(target: &Target) -> String {
-    format!("Đang theo dõi {} ({}).\n", plain(&target.row.name()), target.row.addr)
+    trf!("Đang theo dõi {} ({}).\n", "Now monitoring {} ({}).\n", plain(&target.row.name()), target.row.addr)
 }
 
 #[cfg(test)]
@@ -310,6 +340,7 @@ mod tests {
     use super::*;
     use crate::alert::{EventRow, Log};
     use crate::history::{Pick, compare};
+    use crate::lang::testing::in_english;
     use crate::model::Port;
     use crate::monitor::PortState;
     use crate::net::port::Outcome;
@@ -439,5 +470,41 @@ mod tests {
         );
         assert_eq!(lines[5], "loss tắt mất gói trong 5 phút quá 10%");
         assert_eq!(lines[6], "udp:53 bật cổng hỏng. Lần thử gần nhất: chưa thử");
+    }
+
+    /// Mọi bảng, viết bằng tiếng Anh.
+    #[test]
+    fn everything_can_be_said_in_english() {
+        let port = PortState { port: Port::Tcp(443), latest: Some((NOW, Outcome::Refused)), is_down: true, answers: false };
+        let silent = Target { ports: vec![port], ..moved() };
+        let state = state(vec![silent]);
+        let target = &state.targets[0];
+        let mut log = Log::new(Vec::new(), 0);
+        for (topic, detail) in [(Topic::Ping, ""), (Topic::Port(Port::Tcp(443)), "bị từ chối"), (Topic::Slow, "312,4 ms, quá mức 150 ms")]
+        {
+            log.note(1, crate::alert::News::Started { topic, first: NOW - MINUTE, detail: detail.into() });
+        }
+        let events_state = State { targets: vec![moved()], events: log, ..State::default() };
+        let told = in_english(&[], || {
+            [
+                list(&state, NOW, BARE),
+                list(&State::default(), NOW, BARE),
+                super::target(&state, target, NOW, BARE),
+                rules(target, BARE),
+                bots(&state, NOW, BARE),
+                events(&events_state, 9, NOW, BARE),
+                events(&State::default(), 9, NOW, BARE),
+                added(target),
+            ]
+            .concat()
+        });
+        for text in [
+            "TARGET  ADDRESS  STATUS",
+            "every 2.5 s",
+            "Port TCP 443 refused the connection",
+            "Average latency 312.4 ms, over the 150 ms limit",
+        ] {
+            assert!(told.contains(text), "thiếu “{text}”:\n{told}");
+        }
     }
 }

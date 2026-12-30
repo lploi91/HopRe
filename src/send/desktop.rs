@@ -13,6 +13,8 @@ pub use windows::{Desktop, LONGEST};
 /// Bản dòng lệnh không có màn hình để hiện thông báo.
 #[cfg(not(any(feature = "gui", windows)))]
 mod none {
+    use crate::tr;
+
     pub const LONGEST: usize = 500;
 
     #[derive(Default)]
@@ -20,7 +22,11 @@ mod none {
 
     impl Desktop {
         pub fn show(&self, _title: &str, _body: &str) -> Result<(), String> {
-            Err("bản dòng lệnh không hiện được thông báo trên màn hình".into())
+            Err(tr!(
+                "bản dòng lệnh không hiện được thông báo trên màn hình",
+                "the command-line version cannot show notifications on the screen"
+            )
+            .into())
         }
     }
 }

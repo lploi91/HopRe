@@ -1,5 +1,6 @@
 //! Sổ ghi các bước lúc mở chương trình trên Windows. Máy nào mở không lên thì tệp này cho biết nó dừng ở đâu.
 
+use hopre::trf;
 use hopre::{NAME, home};
 use std::fs::File;
 use std::io::Write;
@@ -36,7 +37,7 @@ pub fn open() {
     let now = chrono::Local::now().format("%d/%m/%Y %H:%M:%S");
     note(&format!("{now}, {NAME} {}, Windows {major}.{minor}.{build}", env!("CARGO_PKG_VERSION")));
 
-    std::panic::set_hook(Box::new(|info| fail(&format!("Chương trình gặp lỗi.\n\n{info}"))));
+    std::panic::set_hook(Box::new(|info| fail(&trf!("Chương trình gặp lỗi.\n\n{info}", "The program ran into an error.\n\n{info}"))));
     // SAFETY: `crashed` sống suốt đời chương trình.
     unsafe { SetUnhandledExceptionFilter(Some(crashed)) };
 }
@@ -51,7 +52,9 @@ pub fn note(text: &str) {
 /// Ghi lỗi vào sổ và hiện hộp báo lỗi. Không có cửa sổ dòng lệnh, nên không làm vậy thì chương trình im lặng biến mất.
 pub fn fail(text: &str) {
     note(text);
-    let place = home::data_dir().map(|dir| format!("\n\nCác bước lúc mở được ghi ở {}", dir.join(FILE).display()));
+    let place = home::data_dir().map(|dir| {
+        trf!("\n\nCác bước lúc mở được ghi ở {}", "\n\nThe steps taken while opening are recorded in {}", dir.join(FILE).display())
+    });
     let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<_>>();
     let (text, title) = (wide(&format!("{text}{}", place.unwrap_or_default())), wide(NAME));
     // Hộp thoại tự xử lý sự kiện của cả luồng, nên phải ở luồng riêng để không chạy lồng vào cửa sổ đang hỏng.
@@ -69,6 +72,10 @@ unsafe extern "system" fn crashed(about: *const EXCEPTION_POINTERS) -> i32 {
     // SAFETY: con trỏ rỗng nghĩa là hỏi về chính tệp đang chạy.
     let start = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
     let place = (record.ExceptionAddress as usize).wrapping_sub(start);
-    fail(&format!("Chương trình bị Windows dừng, mã {:#010x}, tại {place:#x}.", record.ExceptionCode));
+    fail(&trf!(
+        "Chương trình bị Windows dừng, mã {:#010x}, tại {place:#x}.",
+        "Windows stopped the program, code {:#010x}, at {place:#x}.",
+        record.ExceptionCode
+    ));
     CLOSE
 }

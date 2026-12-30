@@ -3,7 +3,7 @@
 //! Mỗi yêu cầu và mỗi câu trả lời là một dòng JSON. Lệnh thường gửi nguyên các tham số người dùng đã gõ; việc nối bot
 //! thì hỏi đáp nhiều lượt trên cùng một kết nối.
 
-use super::args::{self, BotAct, Command, Level, Period, Setting};
+use super::args::{self, BotAct, Command, Level, Setting};
 use super::table::{Paint, plain};
 use super::view;
 use crate::NAME;
@@ -12,17 +12,20 @@ use crate::format::capitalized;
 use crate::health::handle;
 use crate::history::{Pick, compare};
 use crate::home::{Home, cli_data_dir};
-use crate::model::{Port, now_ms};
+use crate::lang::{Lang, lang, set_lang, with_lang};
+use crate::model::{Millis, Port, now_ms};
 use crate::monitor::{Delivery, LiveNetwork, Monitor, Network, State, Step, Target};
 use crate::net::resolve::{Family, host_from_input};
 use crate::report::{self, Source, page, table};
 use crate::route::Route;
 use crate::send::{Carrier, Channel, LiveCarrier, Service};
 use crate::store::Store;
+use crate::{tr, trf};
 use nix::sys::signal::{SigSet, Signal};
 use serde_json::{Value, json};
 use std::fs::{self, File, Permissions};
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Seek, Write};
+use std::ops::Range;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -52,26 +55,42 @@ pub fn run(data: Option<PathBuf>, socket: Option<PathBuf>) -> Result<(), String>
     // Phải chặn trước khi có luồng nào, để mọi luồng đều chặn và chỉ chỗ đợi bên dưới nhận được.
     let mut signals = SigSet::empty();
     [Signal::SIGTERM, Signal::SIGINT, Signal::SIGHUP].into_iter().for_each(|signal| signals.add(signal));
-    signals.thread_block().map_err(|error| format!("Không chờ được tín hiệu dừng: {error}"))?;
+    signals.thread_block().map_err(|error| trf!("Không chờ được tín hiệu dừng: {error}", "Cannot wait for the stop signal: {error}"))?;
 
-    let data = data.or_else(cli_data_dir).ok_or("Không biết thư mục home ở đâu. Hãy nêu thư mục dữ liệu bằng --data.")?;
-    let home = Home::claim(&data, "Một hopre-cli khác đang chạy với thư mục dữ liệu này.")?;
+    let data = data.or_else(cli_data_dir).ok_or(tr!(
+        "Không biết thư mục home ở đâu. Hãy nêu thư mục dữ liệu bằng --data.",
+        "The home folder is unknown. Give the data folder with --data."
+    ))?;
+    set_lang(Lang::saved(&data).unwrap_or_default());
+    let home = Home::claim(
+        &data,
+        tr!("Một hopre-cli khác đang chạy với thư mục dữ liệu này.", "Another hopre-cli is already running with this data folder."),
+    )?;
     let socket = socket.unwrap_or_else(|| data.join(SOCKET));
     let desk = Desk::start(&home.history, Arc::new(LiveNetwork), Arc::new(LiveCarrier::default()))?;
     desk.serve(&socket)?;
     let count = desk.with(|monitor| monitor.state().targets.len())?;
-    let _ = writeln!(io::stdout(), "{NAME} {} đang chạy, theo dõi {count} đích. Dữ liệu ở {}", env!("CARGO_PKG_VERSION"), data.display());
-    signals.wait().map_err(|error| format!("Không chờ được tín hiệu dừng: {error}"))?;
+    let _ = writeln!(
+        io::stdout(),
+        "{}",
+        trf!(
+            "{NAME} {} đang chạy, theo dõi {count} đích. Dữ liệu ở {}",
+            "{NAME} {} is running, targets: {count}. Data is in {}",
+            env!("CARGO_PKG_VERSION"),
+            data.display()
+        )
+    );
+    signals.wait().map_err(|error| trf!("Không chờ được tín hiệu dừng: {error}", "Cannot wait for the stop signal: {error}"))?;
     let _ = fs::remove_file(&socket);
     desk.stop();
-    let _ = writeln!(io::stdout(), "{NAME} đã dừng.");
+    let _ = writeln!(io::stdout(), "{}", trf!("{NAME} đã dừng.", "{NAME} has stopped."));
     Ok(())
 }
 
 impl Desk {
     pub fn start(history: &Path, network: Arc<dyn Network>, carrier: Arc<dyn Carrier>) -> Result<Arc<Self>, String> {
         let monitor = Monitor::start(history, network, carrier, || ())
-            .map_err(|error| format!("Không mở được lịch sử đo {}: {error:#}", history.display()))?;
+            .map_err(|error| trf!("Không mở được lịch sử đo {}: {error:#}", "Cannot open the history {}: {error:#}", history.display()))?;
         // Không có màn hình nào để hiện thông báo.
         monitor.set_channel(Channel::Desktop, false);
         monitor.sync();
@@ -80,7 +99,7 @@ impl Desk {
 
     /// Nhận lệnh qua `socket`, ở các luồng riêng.
     pub fn serve(self: &Arc<Self>, socket: &Path) -> Result<(), String> {
-        let broken = |error: io::Error| format!("Không tạo được socket {}: {error}", socket.display());
+        let broken = |error: io::Error| trf!("Không tạo được socket {}: {error}", "Cannot create the socket {}: {error}", socket.display());
         // Thư mục dữ liệu đã khoá được, nên socket còn lại là của lần chạy trước.
         match fs::remove_file(socket) {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(broken(error)),
@@ -111,7 +130,7 @@ impl Desk {
 
     fn with<T>(&self, act: impl FnOnce(&Monitor) -> T) -> Result<T, String> {
         let monitor = self.monitor.read().unwrap_or_else(PoisonError::into_inner);
-        monitor.as_ref().map(act).ok_or(format!("{NAME} đang dừng."))
+        monitor.as_ref().map(act).ok_or(trf!("{NAME} đang dừng.", "{NAME} is stopping."))
     }
 
     /// Đợi tới khi `ready` cho kết quả. Hết `patience` thì `None`.
@@ -156,12 +175,16 @@ impl Desk {
             Command::Show { host } => self.on(&host, |state, target| view::target(state, target, now, paint)),
             Command::Events { most } => self.with(|monitor| view::events(&monitor.state(), most, now, paint)),
             Command::Bots => self.with(|monitor| view::bots(&monitor.state(), now, paint)),
-            Command::Remove { hosts, .. } => self.each(&hosts, "Đã xoá", |monitor, id| monitor.remove(id)),
+            Command::Remove { hosts, .. } => self.each(&hosts, tr!("Đã xoá", "Removed"), |monitor, id| monitor.remove(id)),
             Command::Pause { hosts, on } => {
-                self.each(&hosts, if on { "Đã tạm dừng" } else { "Đo tiếp" }, |monitor, id| monitor.set_paused(id, on))
+                self.each(&hosts, if on { tr!("Đã tạm dừng", "Paused") } else { tr!("Đo tiếp", "Resumed") }, |monitor, id| {
+                    monitor.set_paused(id, on)
+                })
             }
             Command::Interval { host, ms } => {
-                self.each(&[host], "Đã đổi nhịp đo của", |monitor, id| monitor.set_interval(id, ms))
+                self.each(&[host], tr!("Đã đổi nhịp đo của", "Changed the interval of"), |monitor, id| {
+                    monitor.set_interval(id, ms)
+                })
             }
             Command::Alert { host, setting } => {
                 let id = self.on(&host, |_, target| target.row.id)?;
@@ -176,8 +199,14 @@ impl Desk {
             }
             Command::Changes { host, nth } => self.changes(&host, nth, paint),
             Command::Bot { act, service } => self.bot(act, service, paint),
-            Command::Report { hosts, period, is_table, .. } => self.report(&hosts, &period, is_table, out),
-            Command::Help | Command::Version | Command::Run { .. } | Command::Watch { .. } => Err("Dịch vụ không làm lệnh này.".into()),
+            Command::Lang { lang } => self.speak(lang),
+            Command::Report { hosts, period, is_table, lang: chosen, .. } => {
+                let range = period.range(now)?;
+                with_lang(chosen.unwrap_or_else(lang), || self.report(&hosts, &range, is_table, now, out))
+            }
+            Command::Help | Command::Version | Command::Run { .. } | Command::Watch { .. } => {
+                Err(tr!("Dịch vụ không làm lệnh này.", "The service does not run this command.").into())
+            }
         }
     }
 
@@ -194,7 +223,7 @@ impl Desk {
             let state = monitor.state();
             state.target(id).map(|target| look(&state, target))
         })?
-        .ok_or("Đích này vừa bị xoá.".into())
+        .ok_or(tr!("Đích này vừa bị xoá.", "This target has just been removed.").into())
     }
 
     /// Làm cùng một việc với nhiều đích. Có đích nào sai tên thì không làm gì cả.
@@ -238,8 +267,10 @@ impl Desk {
                 state.targets.iter().filter(|target| !known.contains(&target.row.id)).for_each(|target| told += &view::added(target));
                 match &state.add_error {
                     _ if !is_found => {
-                        problems +=
-                            &format!("Chưa hỏi được địa chỉ của “{host}”. HopRe vẫn đang hỏi, lát nữa xem lại bằng: hopre-cli list\n")
+                        problems += &trf!(
+                            "Chưa hỏi được địa chỉ của “{host}”. HopRe vẫn đang hỏi, lát nữa xem lại bằng: hopre-cli list\n",
+                            "The address of “{host}” is not known yet. HopRe is still asking, check again later with: hopre-cli list\n"
+                        )
                     }
                     Some(reason) => problems += &format!("{}\n", plain(reason)),
                     None => {}
@@ -253,13 +284,14 @@ impl Desk {
         let (id, change) = self.on(host, |_, target| (target.row.id, view::change(target, nth)))?;
         let Some(change) = change else {
             return match nth {
-                1 => Ok("Chưa thấy đổi đường.\n".into()),
-                _ => Err(format!("Không có lần đổi đường thứ {nth}.")),
+                1 => Ok(tr!("Chưa thấy đổi đường.\n", "No route changes seen yet.\n").into()),
+                _ => Err(trf!("Không có lần đổi đường thứ {nth}.", "There is no route change number {nth}.")),
             };
         };
         let store = self.store()?;
-        let comparison = compare(&store, id, Pick::Change(change)).map_err(|error| format!("Không đọc được lịch sử: {error:#}"))?;
-        let comparison = comparison.ok_or("Chưa đủ số đo để so sánh.")?;
+        let comparison = compare(&store, id, Pick::Change(change))
+            .map_err(|error| trf!("Không đọc được lịch sử: {error:#}", "Cannot read the history: {error:#}"))?;
+        let comparison = comparison.ok_or(tr!("Chưa đủ số đo để so sánh.", "Not enough measurements to compare yet."))?;
         self.name(&[&comparison.a.route, &comparison.b.route])?;
         self.on_id(id, |state, target| view::route_changes(target, nth, &comparison, &state.names, now_ms(), paint))
     }
@@ -277,14 +309,28 @@ impl Desk {
         Ok(())
     }
 
+    /// Đổi tiếng của các lệnh, tin nhắn và báo cáo, rồi nhớ lại.
+    fn speak(&self, chosen: Option<Lang>) -> Result<String, String> {
+        if let Some(chosen) = chosen {
+            let folder = self.history.parent().unwrap_or(Path::new("."));
+            chosen.save(folder).map_err(|error| trf!("Không ghi được vào {}: {error}", "Cannot write to {}: {error}", folder.display()))?;
+            set_lang(chosen);
+        }
+        Ok(tr!("Đang dùng tiếng Việt. For English: hopre-cli lang en\n", "Using English. Dùng tiếng Việt: hopre-cli lang vi\n").into())
+    }
+
     fn store(&self) -> Result<Store, String> {
-        Store::open(&self.history).map_err(|error| format!("Không đọc được lịch sử: {error:#}"))
+        Store::open(&self.history).map_err(|error| trf!("Không đọc được lịch sử: {error:#}", "Cannot read the history: {error:#}"))
     }
 
     fn bot(&self, act: BotAct, service: Service, paint: Paint) -> Result<String, String> {
         let channel = Channel::Bot(service);
         if self.with(|monitor| monitor.state().outlet(channel).link.is_none())? {
-            return Err(format!("Chưa nối {service}. Nối bằng: hopre-cli bot link {}", service.code()));
+            return Err(trf!(
+                "Chưa nối {service}. Nối bằng: hopre-cli bot link {}",
+                "{service} is not connected. Connect it with: hopre-cli bot link {}",
+                service.code()
+            ));
         }
         self.with(|monitor| {
             match act {
@@ -298,17 +344,15 @@ impl Desk {
         if act == BotAct::Test {
             let settled = |state: &State| state.outlet(channel).latest.clone().filter(|latest| *latest != Delivery::Trying);
             return match self.wait(Duration::from_secs(45), settled)? {
-                Some(Delivery::Failed { reason, .. }) => Err(format!("Chưa gửi được: {}.", plain(&reason))),
-                Some(_) => Ok(format!("Đã gửi tin thử. Mở {service} để xem.\n")),
-                None => Err(format!("{service} chưa trả lời.")),
+                Some(Delivery::Failed { reason, .. }) => Err(trf!("Chưa gửi được: {}.", "Not sent: {}.", plain(&reason))),
+                Some(_) => Ok(trf!("Đã gửi tin thử. Mở {service} để xem.\n", "Test message sent. Open {service} to see it.\n")),
+                None => Err(trf!("{service} chưa trả lời.", "{service} has not answered yet.")),
             };
         }
         self.with(|monitor| view::bots(&monitor.state(), now_ms(), paint))
     }
 
-    fn report(&self, hosts: &[String], period: &Period, is_table: bool, out: &mut UnixStream) -> Result<String, String> {
-        let now = now_ms();
-        let range = period.range(now)?;
+    fn report(&self, hosts: &[String], range: &Range<Millis>, is_table: bool, now: Millis, out: &mut UnixStream) -> Result<String, String> {
         let source = |state: &State, target: &Target| Source {
             row: target.row.clone(),
             routes: target.routes.clone(),
@@ -326,25 +370,29 @@ impl Desk {
             hosts.iter().map(|host| self.on(host, source)).collect::<Result<Vec<_>, _>>()?
         };
         if sources.is_empty() {
-            return Err("Chưa theo dõi đích nào nên chưa có gì để báo cáo.".into());
+            return Err(tr!(
+                "Chưa theo dõi đích nào nên chưa có gì để báo cáo.",
+                "No targets are monitored, so there is nothing to report."
+            )
+            .into());
         }
         let store = self.store()?;
-        let period = report::file_name(&range);
-        let broken = |error: anyhow::Error| format!("Không lập được báo cáo: {error:#}");
-        let unsent = |error: io::Error| format!("Không gửi được báo cáo: {error}");
+        let period = report::file_name(range);
+        let broken = |error: anyhow::Error| trf!("Không lập được báo cáo: {error:#}", "Cannot make the report: {error:#}");
+        let unsent = |error: io::Error| trf!("Không gửi được báo cáo: {error}", "Cannot send the report: {error}");
         if is_table {
             for source in &sources {
                 let mut file = self.scratch().map_err(unsent)?;
-                table::write(&store, source, &range, &mut file).map_err(broken)?;
+                table::write(&store, source, range, &mut file).map_err(broken)?;
                 let size = file.metadata().map_err(unsent)?.len();
                 file.rewind().map_err(unsent)?;
                 hand_over(out, &format!("{} {period}", source.row.name()), "csv", size, &mut file).map_err(unsent)?;
             }
         } else {
-            let page = page::write(&store, &sources, &range, now).map_err(broken)?;
+            let page = page::write(&store, &sources, range, now).map_err(broken)?;
             let name = match &sources[..] {
                 [only] => only.row.name(),
-                many => format!("Báo cáo {} đích", many.len()),
+                many => trf!("Báo cáo {} đích", "Report for {} targets", many.len()),
             };
             hand_over(out, &format!("{name} {period}"), "html", page.len() as u64, &mut page.as_bytes()).map_err(unsent)?;
         }
@@ -424,10 +472,18 @@ fn find<'a>(state: &'a State, name: &str) -> Result<&'a Target, String> {
     let found: Vec<_> = state.targets.iter().filter(is_named).collect();
     match found[..] {
         [only] => Ok(only),
-        [] => Err(format!("Không theo dõi đích nào tên “{}”. Xem các đích bằng: hopre-cli list", plain(name))),
+        [] => Err(trf!(
+            "Không theo dõi đích nào tên “{}”. Xem các đích bằng: hopre-cli list",
+            "No monitored target is called “{}”. See the targets with: hopre-cli list",
+            plain(name)
+        )),
         _ => {
             let addresses: Vec<_> = found.iter().map(|target| target.row.addr.to_string()).collect();
-            Err(format!("“{host}” đang được đo qua nhiều địa chỉ. Hãy nêu rõ địa chỉ: {}", addresses.join(", ")))
+            Err(trf!(
+                "“{host}” đang được đo qua nhiều địa chỉ. Hãy nêu rõ địa chỉ: {}",
+                "“{host}” is measured through several addresses. Say which address: {}",
+                addresses.join(", ")
+            ))
         }
     }
 }

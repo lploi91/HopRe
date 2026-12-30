@@ -7,10 +7,12 @@ use super::sheet::{MOST_BUCKETS, Sheet, Wanted};
 use super::targets;
 use super::theme::{bold, palette};
 use crate::history::{History, Reading};
+use crate::lang::{Lang, lang, with_lang};
 use crate::model::Millis;
 use crate::monitor::{KEEP_MINUTES, State};
 use crate::report::{self, Source, Unit, file, page, table};
 use crate::store::Store;
+use crate::{tr, trf};
 use egui::{
     Align, Button, Color32, ColorImage, Context, Direction, Id, Image, Label, Layout, Modal, Popup, PopupCloseBehavior, RichText, Role,
     ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, WidgetInfo, vec2,
@@ -39,6 +41,8 @@ pub struct Export {
     /// `None` là khoảng tự chọn.
     unit: Option<Unit>,
     range: Range<Millis>,
+    /// Tiếng của báo cáo, có thể khác với tiếng của cửa sổ, để gửi cho người đọc tiếng khác.
+    lang: Lang,
     draft: Draft,
     stage: Stage,
     /// Nội dung của hình bằng lời, cho người dùng trình đọc màn hình.
@@ -75,6 +79,7 @@ impl Export {
         Self {
             graphs,
             unit: None,
+            lang: lang(),
             draft: Draft::of(&range),
             range,
             stage: Stage::Reading,
@@ -99,22 +104,36 @@ impl Export {
         let mut closed = false;
         let modal = Modal::new(Id::unique("xuất hình")).show(ui.ctx(), |ui| {
             ui.set_width((screen.x - 100.0).min(1040.0));
-            ui.label(RichText::new("Chọn khoảng để xuất").font(bold(18.0)));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr!("Chọn khoảng để xuất", "Choose the period to export")).font(bold(18.0)));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.languages(ui));
+            });
             ui.add_space(4.0);
             ui.horizontal(|ui| self.periods(ui, now));
             ui.add_space(4.0);
             self.preview(ui, (screen.y - 230.0).max(160.0));
             ui.add_space(4.0);
             let buttons = |ui: &mut Ui| {
-                closed = ui.button("Đóng").clicked();
+                closed = ui.button(tr!("Đóng", "Close")).clicked();
                 let ready = matches!(self.stage, Stage::Done) && self.saving.is_none();
-                if ui.add_enabled(ready, Button::new("Lưu hình")).clicked() {
+                if ui.add_enabled(ready, Button::new(tr!("Lưu hình", "Save image"))).clicked() {
                     self.save(ui.ctx(), studio);
                 }
                 let sources = self.sources(state);
                 for (kind, name, hint) in [
-                    (Kind::Page, "Lưu HTML", "Trang báo cáo mở bằng trình duyệt: kết luận, đồ thị, bảng hop, đổi đường và sự cố"),
-                    (Kind::Table, "Lưu CSV", "Từng số đo, mở bằng Excel. Mỗi đích một tệp"),
+                    (
+                        Kind::Page,
+                        tr!("Lưu HTML", "Save HTML"),
+                        tr!(
+                            "Trang báo cáo mở bằng trình duyệt: kết luận, đồ thị, bảng hop, đổi đường và sự cố",
+                            "A report page for the web browser: verdict, graphs, hop table, route changes and incidents"
+                        ),
+                    ),
+                    (
+                        Kind::Table,
+                        tr!("Lưu CSV", "Save CSV"),
+                        tr!("Từng số đo, mở bằng Excel. Mỗi đích một tệp", "Every measurement, for Excel. One file per target"),
+                    ),
                 ] {
                     let button = ui.add_enabled(!sources.is_empty() && self.saving.is_none(), Button::new(name));
                     if button.on_hover_text(hint).clicked() {
@@ -128,27 +147,44 @@ impl Export {
         !(closed || modal.should_close())
     }
 
+    fn languages(&mut self, ui: &mut Ui) {
+        let mut chosen = self.lang;
+        // Xếp từ phải sang, nên tiếng cuối cùng đứng trước.
+        for lang in Lang::ALL.into_iter().rev() {
+            let button = ui.selectable_value(&mut chosen, lang, lang.name());
+            button.widget_info(|| {
+                WidgetInfo::selected(Role::RadioButton, true, self.lang == lang, trf!("Báo cáo bằng {}", "Report in {}", lang.name()))
+            });
+        }
+        ui.label(tr!("Tiếng của báo cáo", "Report language"));
+        if chosen != self.lang {
+            (self.lang, self.stage, self.saved) = (chosen, Stage::Reading, None);
+        }
+    }
+
     fn periods(&mut self, ui: &mut Ui, now: Millis) {
-        for (unit, name) in Unit::ALL {
-            if ui.selectable_label(self.unit == Some(unit), name).clicked() {
+        for unit in Unit::ALL {
+            if ui.selectable_label(self.unit == Some(unit), unit.name()).clicked() {
                 // Khoảng đang xem thường kéo tới hiện tại, nên lấy giờ, ngày hay tháng ở cuối khoảng.
                 self.choose(Some(unit), unit.around((self.range.end - 1).min(now)));
             }
         }
-        let own = ui.selectable_label(self.unit.is_none(), "Tuỳ chọn");
+        let own = ui.selectable_label(self.unit.is_none(), tr!("Tuỳ chọn", "Custom"));
         if own.clicked() {
             self.draft = Draft::of(&self.range);
         }
         Popup::from_toggle_button_response(&own).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_max_width(270.0);
-            if let Some(range) = self.draft.show(ui, "Dùng khoảng này", now) {
+            if let Some(range) = self.draft.show(ui, tr!("Dùng khoảng này", "Use this period"), now) {
                 self.choose(None, range);
                 ui.close();
             }
         });
         ui.add_space(8.0);
         let neighbours = neighbours(self.unit, &self.range, now);
-        for (sign, name, range) in [("‹", "Khoảng liền trước", neighbours.0), ("›", "Khoảng liền sau", neighbours.1)] {
+        for (sign, name, range) in
+            [("‹", tr!("Khoảng liền trước", "Previous period"), neighbours.0), ("›", tr!("Khoảng liền sau", "Next period"), neighbours.1)]
+        {
             let button = ui.add_enabled(range.is_some(), Button::new(sign));
             button.widget_info(|| WidgetInfo::labeled(Role::Button, range.is_some(), name));
             if button.on_hover_text(name).clicked()
@@ -177,8 +213,8 @@ impl Export {
         }
         let message = match &self.stage {
             Stage::Done => return,
-            Stage::Reading => "Đang đọc số đo…",
-            Stage::Drawing { .. } => "Đang dựng hình…",
+            Stage::Reading => tr!("Đang đọc số đo…", "Reading the measurements…"),
+            Stage::Drawing { .. } => tr!("Đang dựng hình…", "Drawing the image…"),
             Stage::Failed(reason) => reason,
         };
         // Vẽ chồng lên khung chứ không xếp tiếp vào cột, để các phần bên dưới không nhích đi.
@@ -193,29 +229,33 @@ impl Export {
     /// Lưu ở đâu, hoặc đã lưu thành tệp nào.
     fn outcome(&mut self, ui: &mut Ui, studio: &Studio) {
         if self.saving.is_some() {
-            ui.label(RichText::new("Đang lưu…").weak());
+            ui.label(RichText::new(tr!("Đang lưu…", "Saving…")).weak());
             return;
         }
         match &self.saved {
-            None => _ = ui.label(RichText::new(format!("Lưu vào {}", studio.folder.display())).weak()),
+            None => _ = ui.label(RichText::new(trf!("Lưu vào {}", "Saves to {}", studio.folder.display())).weak()),
             Some(Err(problem)) => targets::problem(ui, problem),
             Some(Ok(paths)) => {
                 let Some(path) = paths.first() else { return };
                 let name = match &paths[..] {
                     [only] => only.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-                    many => format!("{} tệp", many.len()),
+                    many => trf!("{} tệp", "{} files", many.len()),
                 };
                 let full: Vec<_> = paths.iter().map(|path| path.display().to_string()).collect();
                 // Tên dài thì cắt bớt, nút đứng sau vẫn phải nằm trong cửa sổ.
                 let room = (ui.available_width() - 110.0).max(60.0);
                 ui.scope(|ui| {
                     ui.set_max_width(room);
-                    ui.add(Label::new(format!("Đã lưu {name}")).truncate()).on_hover_text(full.join("\n"));
+                    ui.add(Label::new(trf!("Đã lưu {name}", "Saved {name}")).truncate()).on_hover_text(full.join("\n"));
                 });
-                if ui.button("Mở thư mục").clicked()
+                if ui.button(tr!("Mở thư mục", "Open folder")).clicked()
                     && let Err(error) = picture::reveal(path)
                 {
-                    self.saved = Some(Err(format!("Đã lưu {}, nhưng không mở được thư mục: {error}", path.display())));
+                    self.saved = Some(Err(trf!(
+                        "Đã lưu {}, nhưng không mở được thư mục: {error}",
+                        "Saved {}, but the folder could not be opened: {error}",
+                        path.display()
+                    )));
                 }
             }
         }
@@ -223,20 +263,24 @@ impl Export {
 
     /// Đi tiếp một bước: đọc xong số đo thì nhờ dựng, dựng xong thì đưa lên cửa sổ.
     fn advance(&mut self, ctx: &Context, history: &mut History, state: &State) {
-        if let Some(saved) = self.saving.as_ref().and_then(|result| settled(result, "Không lưu được tệp.")) {
+        if let Some(saved) =
+            self.saving.as_ref().and_then(|result| settled(result, tr!("Không lưu được tệp.", "The file could not be saved.")))
+        {
             (self.saved, self.saving) = (Some(saved), None);
         }
         match &self.stage {
             Stage::Reading => {
                 if let Some(read) = self.read(history) {
                     self.stage = read.map_or_else(Stage::Failed, |readings| {
-                        let sheet = Sheet::new(state, &self.graphs, &self.range, |id| readings.get(&id).copied());
-                        self.about = format!("Xem trước: {}", sheet.about());
-                        start_drawing(ctx, sheet)
+                        let read = |id| readings.get(&id).copied();
+                        let sheet = with_lang(self.lang, || Sheet::new(state, &self.graphs, &self.range, read));
+                        self.about = trf!("Xem trước: {}", "Preview: {}", with_lang(self.lang, || sheet.about()));
+                        start_drawing(ctx, sheet, self.lang)
                     });
                 }
             }
-            Stage::Drawing { name, result } => match settled(result, "Không dựng được hình này.") {
+            Stage::Drawing { name, result } => match settled(result, tr!("Không dựng được hình này.", "This image could not be drawn."))
+            {
                 None => {}
                 Some(Err(reason)) => self.stage = Stage::Failed(reason),
                 Some(Ok(image)) => {
@@ -256,7 +300,7 @@ impl Export {
         let history = &*history;
         let read = |graph: &Wanted| match history.picture(window(graph))? {
             Ok(reading) => Some(Ok((graph.target, reading))),
-            Err(error) => Some(Err(format!("Không đọc được lịch sử: {error}"))),
+            Err(error) => Some(Err(trf!("Không đọc được lịch sử: {error}", "Cannot read the history: {error}"))),
         };
         self.graphs.iter().map(read).collect()
     }
@@ -296,16 +340,19 @@ impl Export {
 
     fn save_data(&mut self, ctx: &Context, studio: &Studio, history: &Path, kind: Kind, sources: Vec<Source>, now: Millis) {
         let (folder, history, range) = (studio.folder.clone(), history.to_owned(), self.range.clone());
+        let lang = self.lang;
         self.saving = Some(in_background(ctx, move || {
-            let store = Store::open(&history).map_err(|error| format!("Không đọc được lịch sử: {error:#}"))?;
-            let period = report::file_name(&range);
+            let store =
+                Store::open(&history).map_err(|error| trf!("Không đọc được lịch sử: {error:#}", "Cannot read the history: {error:#}"))?;
+            let period = with_lang(lang, || report::file_name(&range));
             match kind {
                 Kind::Page => {
                     let name = match &sources[..] {
                         [only] => only.row.name(),
-                        many => format!("Báo cáo {} đích", many.len()),
+                        many => with_lang(lang, || trf!("Báo cáo {} đích", "Report for {} targets", many.len())),
                     };
-                    let page = page::write(&store, &sources, &range, now).map_err(|error| format!("Không lập được báo cáo: {error:#}"))?;
+                    let page = with_lang(lang, || page::write(&store, &sources, &range, now))
+                        .map_err(|error| trf!("Không lập được báo cáo: {error:#}", "Cannot make the report: {error:#}"))?;
                     file::save(&folder, &format!("{name} {period}"), "html", |file| file.write_all(page.as_bytes())).map(|path| vec![path])
                 }
                 Kind::Table => {
@@ -331,19 +378,22 @@ fn neighbours(unit: Option<Unit>, range: &Range<Millis>, now: Millis) -> (Option
     ((earlier.end > now - KEEP_MINUTES).then_some(earlier), (later.start + least < now).then_some(later))
 }
 
-fn start_drawing(ctx: &Context, sheet: Sheet) -> Stage {
+fn start_drawing(ctx: &Context, sheet: Sheet, lang: Lang) -> Stage {
     if sheet.is_empty() {
-        return Stage::Failed("Các đích trong hình này đã bị xoá khỏi danh sách.".into());
+        return Stage::Failed(
+            tr!("Các đích trong hình này đã bị xoá khỏi danh sách.", "The targets in this image have been removed from the list.").into(),
+        );
     }
-    Stage::Drawing { name: sheet.file_name(), result: in_background(ctx, move || Ok(picture::draw(&sheet))) }
+    let name = with_lang(lang, || sheet.file_name());
+    Stage::Drawing { name, result: in_background(ctx, move || Ok(with_lang(lang, || picture::draw(&sheet)))) }
 }
 
 /// Làm ở luồng khác, xong thì đánh thức cửa sổ.
 fn in_background<T: Send + 'static>(ctx: &Context, work: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
     let (reply, result) = channel();
-    let ctx = ctx.clone();
+    let (ctx, lang) = (ctx.clone(), lang());
     std::thread::spawn(move || {
-        let _ = reply.send(work());
+        let _ = reply.send(with_lang(lang, work));
         ctx.request_repaint();
     });
     result

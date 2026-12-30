@@ -2,6 +2,7 @@
 
 use super::text::cut;
 use super::{Contact, Failure, Service, Token};
+use crate::{tr, trf};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
@@ -133,9 +134,9 @@ fn sender(update: &Value) -> Option<Contact> {
     let is_group = [&chat["type"], &chat["chat_type"]].iter().any(|kind| matches!(kind.as_str(), Some("group" | "supergroup" | "GROUP")));
     let name = match (plain(&chat["title"]), person) {
         (Some(title), _) => title,
-        (None, Some(person)) if is_group => format!("nhóm có {person}"),
+        (None, Some(person)) if is_group => trf!("nhóm có {person}", "{person}'s group"),
         (None, Some(person)) => person,
-        (None, None) => format!("cuộc trò chuyện {chat_id}"),
+        (None, None) => trf!("cuộc trò chuyện {chat_id}", "chat {chat_id}"),
     };
     Some(Contact { chat: chat_id, name })
 }
@@ -143,38 +144,61 @@ fn sender(update: &Value) -> Option<Contact> {
 /// Chưa nói chuyện được với máy chủ. Không đưa nguyên văn lỗi ra, vì trong đó có thể có địa chỉ chứa mã của bot.
 fn unreachable(service: Service, error: &Error) -> Failure {
     let why = match error {
-        Error::Timeout(_) => format!("máy chủ của {service} không trả lời"),
+        Error::Timeout(_) => trf!("máy chủ của {service} không trả lời", "the {service} server is not responding"),
         Error::Tls(_) | Error::Rustls(_) => unsafe_server(service),
         Error::Io(error) if error.kind() == std::io::ErrorKind::InvalidData => unsafe_server(service),
-        _ => format!("không kết nối được tới máy chủ của {service}"),
+        _ => trf!("không kết nối được tới máy chủ của {service}", "cannot connect to the {service} server"),
     };
-    let hint = if service == Service::Telegram { ". Nhiều nhà mạng ở Việt Nam chặn Telegram" } else { "" };
+    let hint = if service == Service::Telegram {
+        tr!(". Nhiều nhà mạng ở Việt Nam chặn Telegram", ". Many providers in Vietnam block Telegram")
+    } else {
+        ""
+    };
     Failure::Later { reason: why + hint, after: None }
 }
 
 fn unsafe_server(service: Service) -> String {
-    format!("không xác minh được máy chủ của {service}, hãy xem ngày giờ của máy có đúng không")
+    trf!(
+        "không xác minh được máy chủ của {service}, hãy xem ngày giờ của máy có đúng không",
+        "cannot verify the {service} server, check that the date and time on this computer are right"
+    )
 }
 
 fn strange(service: Service) -> Failure {
-    Failure::Later { reason: format!("máy chủ của {service} trả lời không hiểu được"), after: None }
+    Failure::Later {
+        reason: trf!("máy chủ của {service} trả lời không hiểu được", "the {service} server gave an answer that could not be understood"),
+        after: None,
+    }
 }
 
 /// Máy chủ có trả lời nhưng không làm theo.
 fn refusal(service: Service, code: i64, words: &str, after: Option<Duration>) -> Failure {
     let later = |reason: &str, after| Failure::Later { reason: reason.to_owned(), after };
     match (service, code) {
-        (_, 401) | (Service::Telegram, 404) => Failure::Stuck("mã của bot không đúng hoặc đã bị thay".into()),
-        (Service::Zalo, 410 | 422) | (Service::Telegram, 403) => Failure::Stuck("người nhận không cho bot này nhắn nữa".into()),
+        (_, 401) | (Service::Telegram, 404) => {
+            Failure::Stuck(tr!("mã của bot không đúng hoặc đã bị thay", "the bot token is wrong or has been replaced").into())
+        }
+        (Service::Zalo, 410 | 422) | (Service::Telegram, 403) => {
+            Failure::Stuck(tr!("người nhận không cho bot này nhắn nữa", "the recipient no longer allows this bot to send messages").into())
+        }
         // Nhóm được nâng cấp thì mang mã khác, nên phải chọn lại người nhận.
         (Service::Telegram, 400) if ["chat not found", "upgraded to a supergroup"].iter().any(|sign| words.contains(sign)) => {
-            Failure::Stuck("bot không tìm thấy người nhận".into())
+            Failure::Stuck(tr!("bot không tìm thấy người nhận", "the bot cannot find the recipient").into())
         }
-        (Service::Telegram, 409) => Failure::Stuck("bot này đang được một chương trình khác dùng".into()),
-        (Service::Zalo, 429) => later("bot đã hết số tin Zalo cho gửi trong tháng", Some(QUOTA_WAIT)),
-        (Service::Telegram, 429) => later("Telegram bắt đợi vì có quá nhiều tin", after),
-        (_, 400..=499) if code != 408 => Failure::Refused(format!("{service} từ chối ({code}: {})", cut(words, 100))),
-        _ => later(&format!("máy chủ của {service} đang có lỗi ({code})"), None),
+        (Service::Telegram, 409) => {
+            Failure::Stuck(tr!("bot này đang được một chương trình khác dùng", "another program is using this bot").into())
+        }
+        (Service::Zalo, 429) => later(
+            tr!("bot đã hết số tin Zalo cho gửi trong tháng", "the bot has used up its Zalo messages for this month"),
+            Some(QUOTA_WAIT),
+        ),
+        (Service::Telegram, 429) => {
+            later(tr!("Telegram bắt đợi vì có quá nhiều tin", "Telegram asks to wait because there are too many messages"), after)
+        }
+        (_, 400..=499) if code != 408 => {
+            Failure::Refused(trf!("{service} từ chối ({code}: {})", "{service} refused ({code}: {})", cut(words, 100)))
+        }
+        _ => later(&trf!("máy chủ của {service} đang có lỗi ({code})", "the {service} server has a problem ({code})"), None),
     }
 }
 

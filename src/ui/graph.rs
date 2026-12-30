@@ -8,6 +8,7 @@ use crate::model::Millis;
 use crate::route::Route;
 use crate::stats::{Bucket, Series};
 use crate::store::RouteRow;
+use crate::{tr, trf};
 use egui::{
     Align, Atoms, Button, Color32, FontId, Label, Layout, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Shape, Stroke,
     StrokeKind, Ui, WidgetInfo, pos2, vec2,
@@ -52,8 +53,8 @@ impl Subject {
     pub fn name(self, route: &Route) -> String {
         match (self, self.index(route)) {
             (Self::Hop(index), _) => format!("hop {}", index + 1),
-            (Self::Destination, Some(index)) => format!("hop {}, đích", index + 1),
-            (Self::Destination, None) => "đích".into(),
+            (Self::Destination, Some(index)) => trf!("hop {}, đích", "hop {}, target", index + 1),
+            (Self::Destination, None) => tr!("đích", "target").into(),
         }
     }
 
@@ -61,9 +62,9 @@ impl Subject {
     pub fn detail(self, route: &Route, names: &Names) -> String {
         let hop = self.index(route).map(|index| route.hops.get(index).map(|hop| hop.addr));
         match hop {
-            None => "không trả lời ping".into(),
-            Some(None) => "không có trong đường đang dùng".into(),
-            Some(Some(None)) => "không trả lời".into(),
+            None => tr!("không trả lời ping", "does not answer pings").into(),
+            Some(None) => tr!("không có trong đường đang dùng", "not on the current route").into(),
+            Some(Some(None)) => tr!("không trả lời", "no reply").into(),
             Some(Some(Some(addr))) => name(names, Some(addr)).map_or(addr.to_string(), |name| format!("{addr}  {name}")),
         }
     }
@@ -144,18 +145,20 @@ pub fn hops(ui: &mut Ui, route: &Route, names: &Names, current: Subject, is_take
 pub fn changes_switch(ui: &mut Ui, name: &str, shows: &mut bool) {
     let palette = palette(ui);
     let color = if *shows { palette.ink } else { palette.muted };
-    let (inside, response) = quiet_button(ui, "Đổi đường", regular(SMALL), color, [14.0, 0.0]);
+    let (inside, response) = quiet_button(ui, tr!("Đổi đường", "Route changes"), regular(SMALL), color, [14.0, 0.0]);
     let diamond = pos2(inside.left() + 4.5, inside.center().y);
     let (fill, border) = if *shows { (palette.detour, Stroke::NONE) } else { (Color32::TRANSPARENT, Stroke::new(1.2, palette.muted)) };
     draw::diamond(ui.painter(), diamond, 4.5, fill, border);
     if !*shows {
         strike(ui, inside, palette);
     }
-    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, *shows, format!("Vạch đổi đường của {name}")));
+    response.widget_info(|| {
+        WidgetInfo::selected(Role::CheckBox, true, *shows, trf!("Vạch đổi đường của {name}", "Route change marks of {name}"))
+    });
     let hint = if *shows {
-        "Bấm để ẩn các vạch đổi đường trên đồ thị này"
+        tr!("Bấm để ẩn các vạch đổi đường trên đồ thị này", "Click to hide the route change marks on this graph")
     } else {
-        "Bấm để hiện các vạch đổi đường trên đồ thị này"
+        tr!("Bấm để hiện các vạch đổi đường trên đồ thị này", "Click to show the route change marks on this graph")
     };
     if response.on_hover_text(hint).clicked() {
         *shows = !*shows;

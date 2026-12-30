@@ -2,6 +2,7 @@
 //! bot được, nên mã không nằm chung với lịch sử đo.
 
 use super::{Address, Channel, Contact, Service, Token};
+use crate::trf;
 use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -36,7 +37,7 @@ impl Default for Book {
 impl Book {
     /// Chưa có tệp thì là mặc định.
     pub fn load(path: &Path) -> Result<Self, String> {
-        let broken = |why: String| format!("Không đọc được {}: {why}", path.display());
+        let broken = |why: String| trf!("Không đọc được {}: {why}", "Cannot read {}: {why}", path.display());
         let text = match fs::read_to_string(path) {
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),

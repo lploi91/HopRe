@@ -7,6 +7,7 @@ use super::theme::{Palette, palette};
 use crate::format::DAY;
 use crate::model::Millis;
 use crate::monitor::{Monitor, State};
+use crate::{tr, trf};
 use egui::{
     Align, Button, CentralPanel, ComboBox, Frame, Layout, Margin, Painter, Rect, RichText, Role, ScrollArea, Ui, Vec2, WidgetInfo, vec2,
 };
@@ -18,8 +19,15 @@ pub const SETTING: &str = "tổng quan";
 const MOST_COLUMNS: usize = 4;
 /// Hẹp hơn nữa thì địa chỉ bị cắt mất phần lớn.
 const LEAST_WIDTH: f32 = 300.0;
-const DETOURS: [(Detours, &str); 3] =
-    [(Detours::Marked, "Đánh dấu hop đã đổi"), (Detours::Hidden, "Ẩn thay đổi"), (Detours::Only, "Chỉ hop đã đổi")];
+const DETOURS: [Detours; 3] = [Detours::Marked, Detours::Hidden, Detours::Only];
+
+fn name(detours: Detours) -> &'static str {
+    match detours {
+        Detours::Marked => tr!("Đánh dấu hop đã đổi", "Mark changed hops"),
+        Detours::Hidden => tr!("Ẩn thay đổi", "Hide changes"),
+        Detours::Only => tr!("Chỉ hop đã đổi", "Changed hops only"),
+    }
+}
 
 #[derive(Debug)]
 pub struct Overview {
@@ -54,7 +62,7 @@ impl Overview {
 
     /// Hai số cột, chế độ 2 dòng, cách hiện đổi đường, lúc đặt lại dấu: `2 4 0 0 1766800000000`.
     fn encode(&self) -> String {
-        let detours = DETOURS.iter().position(|(detours, _)| *detours == self.detours).unwrap_or(0);
+        let detours = DETOURS.iter().position(|detours| *detours == self.detours).unwrap_or(0);
         format!("{} {} {} {detours} {}", self.columns[0], self.columns[1], u8::from(self.wall), self.since)
     }
 
@@ -64,7 +72,7 @@ impl Overview {
         Some(Self {
             columns: [columns(plain)?, columns(wall)?],
             wall: is_wall == "1",
-            detours: DETOURS.get(detours.parse::<usize>().ok()?)?.0,
+            detours: *DETOURS.get(detours.parse::<usize>().ok()?)?,
             since: since.parse().ok()?,
             picked: HashMap::new(),
             remembered: text.to_owned(),
@@ -96,8 +104,8 @@ impl Overview {
     fn controls(&mut self, ui: &mut Ui, fitting: usize, is_marked: bool, now: Millis) {
         if !self.wall {
             ui.horizontal(|ui| {
-                ui.heading("Tổng quan");
-                ui.label(RichText::new("10 phút gần nhất").small().weak());
+                ui.heading(tr!("Tổng quan", "Overview"));
+                ui.label(RichText::new(tr!("10 phút gần nhất", "last 10 minutes")).small().weak());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.wall_switch(ui));
             });
         }
@@ -107,31 +115,30 @@ impl Overview {
                 ui.add_space(6.0);
             }
             let columns = &mut self.columns[usize::from(self.wall)];
-            ui.label("Số cột");
+            ui.label(tr!("Số cột", "Columns"));
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for count in 1..=MOST_COLUMNS {
                     let is_chosen = (*columns).min(fitting) == count;
                     let button = ui.add_enabled(count <= fitting, Button::selectable(is_chosen, count.to_string()));
-                    button.widget_info(|| WidgetInfo::selected(Role::RadioButton, count <= fitting, is_chosen, format!("{count} cột")));
-                    if button.on_disabled_hover_text("Cửa sổ chưa đủ rộng").clicked() {
+                    button.widget_info(|| WidgetInfo::selected(Role::RadioButton, count <= fitting, is_chosen, trf!("{count} cột", "{count} columns")));
+                    if button.on_disabled_hover_text(tr!("Cửa sổ chưa đủ rộng", "The window is not wide enough")).clicked() {
                         *columns = count;
                     }
                 }
             });
             ui.add_space(6.0);
-            let name = |wanted: Detours| DETOURS.iter().find(|(detours, _)| *detours == wanted).map_or("", |(_, name)| name);
-            ui.label("Đổi đường");
+            ui.label(tr!("Đổi đường", "Route changes"));
             let choices = ComboBox::from_id_salt("đổi đường").width(170.0).selected_text(name(self.detours)).show_ui(ui, |ui| {
-                for (detours, name) in DETOURS {
-                    ui.selectable_value(&mut self.detours, detours, name);
+                for detours in DETOURS {
+                    ui.selectable_value(&mut self.detours, detours, name(detours));
                 }
             });
-            choices.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, format!("Đổi đường: {}", name(self.detours))));
-            choices.response.on_hover_text("Các lần đổi đường trong 24 giờ qua");
-            let reset = ui.add_enabled(is_marked && self.detours != Detours::Hidden, Button::new("Đặt lại dấu"));
+            choices.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, trf!("Đổi đường: {}", "Route changes: {}", name(self.detours))));
+            choices.response.on_hover_text(tr!("Các lần đổi đường trong 24 giờ qua", "Route changes in the last 24 hours"));
+            let reset = ui.add_enabled(is_marked && self.detours != Detours::Hidden, Button::new(tr!("Đặt lại dấu", "Reset marks")));
             if reset
-                .on_hover_text("Bỏ mọi dấu đang có, chỉ đánh dấu những lần đổi từ bây giờ. Lịch sử vẫn còn ở trang của từng đích.")
+                .on_hover_text(tr!("Bỏ mọi dấu đang có, chỉ đánh dấu những lần đổi từ bây giờ. Lịch sử vẫn còn ở trang của từng đích.", "Clears all current marks and only marks changes from now on. The history stays on the page of each target."))
                 .clicked()
             {
                 self.since = now;
@@ -143,7 +150,7 @@ impl Overview {
             }
             for grade in Grade::ALL {
                 pill(ui, grade.name(), grade).on_hover_text(
-                    "Đỏ khi chạm mức đặt cho từng đích ở trang Cảnh báo. Độ trễ vàng từ nửa mức, mất gói vàng ngay khi có mất.",
+                    tr!("Đỏ khi chạm mức đặt cho từng đích ở trang Cảnh báo. Độ trễ vàng từ nửa mức, mất gói vàng ngay khi có mất.", "Red at the limit set for each target on the Alerts page. Latency turns yellow from half the limit, packet loss as soon as there is any."),
                 );
             }
         });
@@ -151,9 +158,15 @@ impl Overview {
 
     fn wall_switch(&mut self, ui: &mut Ui) {
         let (name, hint) = if self.wall {
-            ("Thoát chế độ 2 dòng", "Hiện lại cột bên trái")
+            (tr!("Thoát chế độ 2 dòng", "Exit two-row mode"), tr!("Hiện lại cột bên trái", "Show the left column again"))
         } else {
-            ("Chế độ 2 dòng", "Ẩn cột bên trái, thu gọn thẻ cho vừa hai hàng trong cửa sổ")
+            (
+                tr!("Chế độ 2 dòng", "Two-row mode"),
+                tr!(
+                    "Ẩn cột bên trái, thu gọn thẻ cho vừa hai hàng trong cửa sổ",
+                    "Hide the left column and shrink the cards so that two rows fit in the window"
+                ),
+            )
         };
         if ui.button(name).on_hover_text(hint).clicked() {
             self.wall = !self.wall;

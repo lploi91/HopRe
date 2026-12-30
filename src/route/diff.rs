@@ -1,6 +1,7 @@
 //! Căn hai đường đi cạnh nhau.
 
 use super::{Route, RouteHop};
+use crate::{tr, trf};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
@@ -76,14 +77,19 @@ pub fn difference(old: &Route, new: &Route, rows: &[Row]) -> String {
     let numbers: BTreeSet<usize> = rows.iter().filter(differs).filter_map(|row| row.new.or(row.old)).map(|hop| hop + 1).collect();
     let (before, after) = (old.hops.len(), new.hops.len());
     if numbers.is_empty() {
-        return format!("Hai đường giống nhau, cùng {after} hop");
+        return trf!("Hai đường giống nhau, cùng {after} hop", "Both routes are the same, {after} hops each");
     }
     let length = match after.cmp(&before) {
-        Ordering::Greater => format!("dài hơn {} hop", after - before),
-        Ordering::Less => format!("ngắn hơn {} hop", before - after),
-        Ordering::Equal => format!("vẫn {after} hop"),
+        Ordering::Greater => tr!(format!("dài hơn {} hop", after - before), format!("longer by {}", hops(after - before))),
+        Ordering::Less => tr!(format!("ngắn hơn {} hop", before - after), format!("shorter by {}", hops(before - after))),
+        Ordering::Equal => trf!("vẫn {after} hop", "still {after} hops"),
     };
-    format!("Khác ở hop {}, {length}", ranges(&numbers))
+    trf!("Khác ở hop {}, {length}", "Different at hop {}, {length}", ranges(&numbers))
+}
+
+/// Tiếng Anh thêm `s` khi nhiều hơn một.
+fn hops(count: usize) -> String {
+    if count == 1 { "1 hop".into() } else { format!("{count} hops") }
 }
 
 /// `2–4, 7` cho 2, 3, 4 và 7.

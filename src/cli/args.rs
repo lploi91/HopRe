@@ -1,10 +1,12 @@
 //! Đọc những gì người dùng gõ sau `hopre-cli`.
 
 use crate::format::{self, Edge};
+use crate::lang::Lang;
 use crate::model::{Millis, Port};
 use crate::net::resolve::Family;
 use crate::report::Unit;
 use crate::send::Service;
+use crate::{tr, trf};
 use std::ops::{Range, RangeInclusive};
 use std::path::PathBuf;
 
@@ -68,6 +70,12 @@ pub enum Command {
         period: Period,
         is_table: bool,
         folder: PathBuf,
+        /// `None` là tiếng đang dùng.
+        lang: Option<Lang>,
+    },
+    /// Không nêu tiếng nào thì xem đang dùng tiếng gì.
+    Lang {
+        lang: Option<Lang>,
     },
 }
 
@@ -109,15 +117,17 @@ impl Period {
             Self::Calendar { unit, back } => Ok((0..*back).fold(unit.around(now), |range, _| unit.step(&range, false))),
             Self::Between { from, to } => {
                 let read = |text: &str, edge| {
-                    format::parse_moment(text, now, edge)
-                        .ok_or(format!("Không hiểu thời điểm “{text}”. Viết như “26/12/2026 08:00” hoặc “8h30”."))
+                    format::parse_moment(text, now, edge).ok_or(trf!(
+                        "Không hiểu thời điểm “{text}”. Viết như “26/12/2026 08:00” hoặc “8h30”.",
+                        "Cannot understand the time “{text}”. Write it like “26 Dec 2026 08:00” or “8:30”."
+                    ))
                 };
                 let start = read(from, Edge::Start)?;
                 let end = to.as_deref().map_or(Ok(now), |to| read(to, Edge::End))?;
                 if start < end {
                     Ok(start..end)
                 } else {
-                    Err("Thời điểm bắt đầu phải trước thời điểm kết thúc.".into())
+                    Err(tr!("Thời điểm bắt đầu phải trước thời điểm kết thúc.", "The start time must be before the end time.").into())
                 }
             }
         }
@@ -148,16 +158,23 @@ impl Rest {
         if index < self.words.len() && !self.words[index].starts_with('-') {
             Ok(Some(self.words.remove(index)))
         } else {
-            Err(format!("Thiếu giá trị sau {name}."))
+            Err(trf!("Thiếu giá trị sau {name}.", "Missing value after {name}."))
         }
     }
 
     /// Những từ không phải lựa chọn, có từ `least` tới `most` từ. `usage` là cách viết đúng.
     fn words(self, count: RangeInclusive<usize>, usage: &str) -> Result<Vec<String>, String> {
         if let Some(unknown) = self.words.iter().find(|word| word.starts_with('-')) {
-            return Err(format!("Không có lựa chọn {unknown}. Cách dùng: hopre-cli {usage}"));
+            return Err(trf!(
+                "Không có lựa chọn {unknown}. Cách dùng: hopre-cli {usage}",
+                "There is no option {unknown}. Usage: hopre-cli {usage}"
+            ));
         }
-        if count.contains(&self.words.len()) { Ok(self.words) } else { Err(format!("Cách dùng: hopre-cli {usage}")) }
+        if count.contains(&self.words.len()) {
+            Ok(self.words)
+        } else {
+            Err(trf!("Cách dùng: hopre-cli {usage}", "Usage: hopre-cli {usage}"))
+        }
     }
 }
 
@@ -172,7 +189,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "version" | "-V" | "--version" => Ok(Command::Version),
         "run" => {
             let (data, socket) = (rest.value("--data")?, rest.value("--socket")?);
-            rest.words(0..=0, "run [--data THƯ-MỤC] [--socket TỆP]")?;
+            rest.words(0..=0, tr!("run [--data THƯ-MỤC] [--socket TỆP]", "run [--data FOLDER] [--socket FILE]"))?;
             Ok(Command::Run { data: data.map(Into::into), socket: socket.map(Into::into) })
         }
         "add" => {
@@ -182,39 +199,56 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 (false, true) => Family::V6,
                 (true, true) => Family::Both,
             };
-            Ok(Command::Add { hosts: rest.words(many, "add [-4] [-6] ĐÍCH...")?, family })
+            Ok(Command::Add { hosts: rest.words(many, tr!("add [-4] [-6] ĐÍCH...", "add [-4] [-6] TARGET..."))?, family })
         }
         "remove" | "rm" => {
             let is_sure = rest.flag(&["-y", "--yes"]);
-            Ok(Command::Remove { hosts: rest.words(many, "remove [--yes] ĐÍCH...")?, is_sure })
+            Ok(Command::Remove { hosts: rest.words(many, tr!("remove [--yes] ĐÍCH...", "remove [--yes] TARGET..."))?, is_sure })
         }
-        "pause" => Ok(Command::Pause { hosts: rest.words(many, "pause ĐÍCH...")?, on: true }),
-        "resume" => Ok(Command::Pause { hosts: rest.words(many, "resume ĐÍCH...")?, on: false }),
+        "pause" => Ok(Command::Pause { hosts: rest.words(many, tr!("pause ĐÍCH...", "pause TARGET..."))?, on: true }),
+        "resume" => Ok(Command::Pause { hosts: rest.words(many, tr!("resume ĐÍCH...", "resume TARGET..."))?, on: false }),
         "interval" => {
-            let [host, seconds] = exactly(rest.words(2..=2, "interval ĐÍCH SỐ-GIÂY")?);
+            let [host, seconds] = exactly(rest.words(2..=2, tr!("interval ĐÍCH SỐ-GIÂY", "interval TARGET SECONDS"))?);
             let ms = seconds.replace(',', ".").parse::<f64>().ok().map(|seconds| (seconds * 1000.0).round() as u32);
-            let ms = ms.filter(|ms| INTERVALS.contains(ms)).ok_or("Nhịp đo phải từ 1 tới 3600 giây.")?;
+            let ms = ms
+                .filter(|ms| INTERVALS.contains(ms))
+                .ok_or(tr!("Nhịp đo phải từ 1 tới 3600 giây.", "The interval must be from 1 to 3600 seconds."))?;
             Ok(Command::Interval { host, ms })
         }
         "list" | "ls" => rest.words(0..=0, "list").map(|_| Command::List),
-        "show" => rest.words(1..=1, "show ĐÍCH").map(exactly).map(|[host]| Command::Show { host }),
-        "watch" => rest.words(0..=1, "watch [ĐÍCH]").map(|words| Command::Watch { host: words.into_iter().next() }),
+        "show" => rest.words(1..=1, tr!("show ĐÍCH", "show TARGET")).map(exactly).map(|[host]| Command::Show { host }),
+        "watch" => rest.words(0..=1, tr!("watch [ĐÍCH]", "watch [TARGET]")).map(|words| Command::Watch { host: words.into_iter().next() }),
         "changes" => {
-            let usage = "changes ĐÍCH [LẦN-THỨ]";
+            let usage = tr!("changes ĐÍCH [LẦN-THỨ]", "changes TARGET [NUMBER]");
             let mut words = rest.words(1..=2, usage)?.into_iter();
             let (host, nth) = (words.next().unwrap_or_default(), words.next());
-            let nth = nth.map_or(Some(1), |nth| nth.parse().ok()).filter(|nth| *nth > 0).ok_or(format!("Cách dùng: hopre-cli {usage}"))?;
+            let nth = nth
+                .map_or(Some(1), |nth| nth.parse().ok())
+                .filter(|nth| *nth > 0)
+                .ok_or(trf!("Cách dùng: hopre-cli {usage}", "Usage: hopre-cli {usage}"))?;
             Ok(Command::Changes { host, nth })
         }
         "events" => {
-            let words = rest.words(0..=1, "events [SỐ-DÒNG]")?;
-            let most = words.first().map_or(Some(EVENTS), |most| most.parse().ok()).ok_or("Cách dùng: hopre-cli events [SỐ-DÒNG]")?;
+            let words = rest.words(0..=1, tr!("events [SỐ-DÒNG]", "events [LINES]"))?;
+            let most = words
+                .first()
+                .map_or(Some(EVENTS), |most| most.parse().ok())
+                .ok_or(tr!("Cách dùng: hopre-cli events [SỐ-DÒNG]", "Usage: hopre-cli events [LINES]"))?;
             Ok(Command::Events { most })
         }
         "alert" => alert(rest),
         "bot" => bot(rest),
+        "lang" => {
+            let usage = "lang [vi|en]";
+            let words = rest.words(0..=1, usage)?;
+            let lang = words.first().map(|code| read_lang(code, usage)).transpose()?;
+            Ok(Command::Lang { lang })
+        }
         "report" => report(rest),
-        _ => Err(format!("Không có lệnh “{name}”. Gõ hopre-cli help để xem các lệnh.")),
+        _ => Err(trf!(
+            "Không có lệnh “{name}”. Gõ hopre-cli help để xem các lệnh.",
+            "There is no command “{name}”. Type hopre-cli help to see the commands."
+        )),
     }
 }
 
@@ -222,6 +256,10 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
 fn exactly<const N: usize>(words: Vec<String>) -> [String; N] {
     let mut words = words.into_iter();
     std::array::from_fn(|_| words.next().unwrap_or_default())
+}
+
+fn read_lang(code: &str, usage: &str) -> Result<Lang, String> {
+    Lang::from_code(code).ok_or(trf!("Cách dùng: hopre-cli {usage}", "Usage: hopre-cli {usage}"))
 }
 
 fn switch(word: &str) -> Option<bool> {
@@ -233,9 +271,12 @@ fn switch(word: &str) -> Option<bool> {
 }
 
 fn alert(rest: Rest) -> Result<Command, String> {
-    const USAGE: &str = "alert ĐÍCH [down|route on|off] [slow MS|on|off] [loss PHẦN-TRĂM|on|off] [tcp:CỔNG|udp:CỔNG on|off]";
-    let wrong = || format!("Cách dùng: hopre-cli {USAGE}");
-    let words = rest.words(1..=3, USAGE)?;
+    let usage = tr!(
+        "alert ĐÍCH [down|route on|off] [slow MS|on|off] [loss PHẦN-TRĂM|on|off] [tcp:CỔNG|udp:CỔNG on|off]",
+        "alert TARGET [down|route on|off] [slow MS|on|off] [loss PERCENT|on|off] [tcp:PORT|udp:PORT on|off]"
+    );
+    let wrong = || trf!("Cách dùng: hopre-cli {usage}", "Usage: hopre-cli {usage}");
+    let words = rest.words(1..=3, usage)?;
     let (name, value) = match &words[..] {
         [host] => return Ok(Command::Alert { host: host.clone(), setting: None }),
         [_, name] => (name.as_str(), None),
@@ -247,7 +288,12 @@ fn alert(rest: Rest) -> Result<Command, String> {
         (Some(on), _) => Ok(Level::Switch(on)),
         (None, value) => {
             let number = value.and_then(|value| value.trim_end_matches(unit).parse().ok()).filter(|number| range.contains(number));
-            number.map(Level::At).ok_or(format!("Mức của {name} phải từ {} tới {} {unit}, hoặc on, off.", range.start(), range.end()))
+            number.map(Level::At).ok_or(trf!(
+                "Mức của {name} phải từ {} tới {} {unit}, hoặc on, off.",
+                "The limit for {name} must be from {} to {} {unit}, or on, off.",
+                range.start(),
+                range.end()
+            ))
         }
     };
     let setting = match name {
@@ -271,7 +317,7 @@ fn bot(rest: Rest) -> Result<Command, String> {
         [] => return Ok(Command::Bots),
         [act, service] => [act, service],
         // Mã bot mà nằm ở đây thì cũng không chép lại vào lời báo.
-        _ => return Err(format!("Cách dùng: hopre-cli {USAGE}")),
+        _ => return Err(trf!("Cách dùng: hopre-cli {USAGE}", "Usage: hopre-cli {USAGE}")),
     };
     let act = match act.as_str() {
         "link" => Some(BotAct::Link),
@@ -282,35 +328,46 @@ fn bot(rest: Rest) -> Result<Command, String> {
     let service = Service::ALL.into_iter().find(|known| known.code() == service.to_lowercase());
     match (act, service) {
         (Some(act), Some(service)) => Ok(Command::Bot { act, service }),
-        _ => Err(format!("Cách dùng: hopre-cli {USAGE}")),
+        _ => Err(trf!("Cách dùng: hopre-cli {USAGE}", "Usage: hopre-cli {USAGE}")),
     }
 }
 
 fn report(mut rest: Rest) -> Result<Command, String> {
-    const USAGE: &str = "report [ĐÍCH...] [--hour|--day|--month [--ago SỐ]] [--from LÚC [--to LÚC]] [--csv] [--out THƯ-MỤC]";
+    let usage = tr!(
+        "report [ĐÍCH...] [--hour|--day|--month [--ago SỐ]] [--from LÚC [--to LÚC]] [--csv] [--lang vi|en] [--out THƯ-MỤC]",
+        "report [TARGET...] [--hour|--day|--month [--ago NUMBER]] [--from TIME [--to TIME]] [--csv] [--lang vi|en] [--out FOLDER]"
+    );
     let is_table = rest.flag(&["--csv"]);
     let folder = rest.value("--out")?.map_or_else(|| PathBuf::from("."), PathBuf::from);
     let (from, to, back) = (rest.value("--from")?, rest.value("--to")?, rest.value("--ago")?);
     let units = [("--hour", Unit::Hour), ("--day", Unit::Day), ("--month", Unit::Month)];
     let chosen: Vec<Unit> = units.into_iter().filter(|(name, _)| rest.flag(&[name])).map(|(_, unit)| unit).collect();
-    let hosts = rest.words(0..=usize::MAX, USAGE)?;
+    let lang = rest.value("--lang")?.map(|code| read_lang(&code, usage)).transpose()?;
+    let hosts = rest.words(0..=usize::MAX, usage)?;
     let period = match (&chosen[..], from, to, back) {
         ([], Some(from), to, None) => Period::Between { from, to },
         ([] | [_], None, None, back) => {
             // Bản tóm tắt chỉ giữ 13 tháng, nên lùi xa hơn cũng không có gì.
             let back = back.map_or(Some(0), |back| back.parse().ok()).filter(|back| *back <= 10_000);
             Period::Calendar {
-                unit: chosen.first().copied().unwrap_or(Unit::Day), back: back.ok_or("Số sau --ago phải từ 0 tới 10000.")?
+                unit: chosen.first().copied().unwrap_or(Unit::Day),
+                back: back.ok_or(tr!("Số sau --ago phải từ 0 tới 10000.", "The number after --ago must be from 0 to 10000."))?,
             }
         }
-        _ => return Err(format!("Chỉ chọn một cách nêu khoảng thời gian. Cách dùng: hopre-cli {USAGE}")),
+        _ => {
+            return Err(trf!(
+                "Chỉ chọn một cách nêu khoảng thời gian. Cách dùng: hopre-cli {usage}",
+                "Choose only one way to give the period. Usage: hopre-cli {usage}"
+            ));
+        }
     };
-    Ok(Command::Report { hosts, period, is_table, folder })
+    Ok(Command::Report { hosts, period, is_table, folder, lang })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::testing::in_english;
 
     fn read(line: &str) -> Result<Command, String> {
         parse(&line.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
@@ -386,7 +443,10 @@ mod tests {
         }
         let all = read("report a.vn b.vn --csv --out /tmp/x").unwrap();
         let expected = Period::Calendar { unit: Unit::Day, back: 0 };
-        assert_eq!(all, Command::Report { hosts: hosts(&["a.vn", "b.vn"]), period: expected, is_table: true, folder: "/tmp/x".into() });
+        assert_eq!(
+            all,
+            Command::Report { hosts: hosts(&["a.vn", "b.vn"]), period: expected, is_table: true, folder: "/tmp/x".into(), lang: None }
+        );
     }
 
     #[test]
@@ -401,5 +461,44 @@ mod tests {
         assert_eq!(between("0h", None), Ok(today.start..now));
         assert!(between("hôm qua", None).unwrap_err().contains("hôm qua"));
         assert!(between("10h", Some("9h")).is_err());
+    }
+
+    #[test]
+    fn language_is_read() {
+        assert_eq!(read("lang"), Ok(Command::Lang { lang: None }));
+        assert_eq!(read("lang en"), Ok(Command::Lang { lang: Some(Lang::En) }));
+        assert!(read("lang fr").is_err() && read("report --lang fr").is_err());
+        assert!(matches!(read("report --lang en"), Ok(Command::Report { lang: Some(Lang::En), .. })));
+    }
+
+    #[test]
+    fn mistakes_are_explained_in_english() {
+        let slips = [
+            "add",
+            "remove",
+            "pause",
+            "resume",
+            "interval a.vn",
+            "interval a.vn 0",
+            "show",
+            "watch a b",
+            "changes",
+            "changes a.vn x",
+            "events x",
+            "alert",
+            "alert a.vn down",
+            "alert a.vn slow 0",
+            "bot link",
+            "report --ago x",
+            "report --day --month",
+            "report --from",
+            "run x",
+            "lang fr",
+            "list --x",
+            "la",
+        ];
+        for line in slips {
+            in_english(&[], || read(line).expect_err(line));
+        }
     }
 }

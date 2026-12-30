@@ -10,10 +10,12 @@ use egui::{CentralPanel, Context, Frame, Theme, Ui, ViewportBuilder, ViewportCom
 use hopre::NAME;
 use hopre::history::History;
 use hopre::home::{Home, data_dir, pictures_dir};
+use hopre::lang::{Lang, set_lang};
 use hopre::monitor::{LiveNetwork, Monitor};
 use hopre::send::LiveCarrier;
 use hopre::ui::export::Studio;
 use hopre::ui::{App, theme};
+use hopre::{tr, trf};
 use std::process::Command;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -40,7 +42,7 @@ fn main() {
     diary::open();
     match open_window() {
         Ok(()) => diary::note("đóng bình thường"),
-        Err(error) => diary::fail(&format!("Không mở được cửa sổ.\n\n{error}")),
+        Err(error) => diary::fail(&trf!("Không mở được cửa sổ.\n\n{error}", "Cannot open the window.\n\n{error}")),
     }
 }
 
@@ -153,9 +155,14 @@ struct Started {
 
 impl Started {
     fn new(wake: impl Fn() + Clone + Send + Sync + 'static) -> Result<Self, String> {
-        let dir = data_dir().ok_or("Không biết thư mục home ở đâu để cất lịch sử đo.")?;
+        let dir = data_dir().ok_or(tr!(
+            "Không biết thư mục home ở đâu để cất lịch sử đo.",
+            "The home folder is unknown, so there is nowhere to keep the history."
+        ))?;
+        set_lang(Lang::saved(&dir).unwrap_or_default());
         let home = Home::open(&dir)?;
-        let broken = |error| format!("Không mở được lịch sử đo {}: {error:#}", home.history.display());
+        let broken =
+            |error| trf!("Không mở được lịch sử đo {}: {error:#}", "Cannot open the history {}: {error:#}", home.history.display());
         let monitor =
             Monitor::start(&home.history, Arc::new(LiveNetwork), Arc::new(LiveCarrier::default()), wake.clone()).map_err(broken)?;
         let history = History::start(&home.history, wake).map_err(broken)?;
@@ -183,11 +190,11 @@ impl Screen for Refusal {
         let frame = Frame::new().fill(theme::palette(ui).surface).inner_margin(24);
         CentralPanel::default().frame(frame).show(ui, |ui| {
             ui.vertical_centered(|ui| {
-                ui.heading(format!("Chưa mở được {NAME}"));
+                ui.heading(trf!("Chưa mở được {NAME}", "{NAME} could not open"));
                 ui.add_space(4.0);
                 ui.label(&self.0);
                 ui.add_space(12.0);
-                if ui.button("Đóng").clicked() {
+                if ui.button(tr!("Đóng", "Close")).clicked() {
                     ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                 }
             });

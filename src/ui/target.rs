@@ -16,6 +16,7 @@ use crate::model::Millis;
 use crate::monitor::{Monitor, Target};
 use crate::route::Route;
 use crate::store::RouteRow;
+use crate::{format, tr, trf};
 use egui::{
     Align, Align2, Button, CentralPanel, ComboBox, Frame, Id, Label, Layout, Margin, Modal, Panel, RichText, Role, Sense, Stroke, Ui,
     WidgetInfo, pos2, vec2,
@@ -23,8 +24,15 @@ use egui::{
 use std::collections::BTreeSet;
 
 /// Các nhịp đo cho chọn, tính bằng ms.
-const INTERVALS: [(u32, &str); 6] =
-    [(1000, "1 giây"), (2500, "2,5 giây"), (5000, "5 giây"), (10_000, "10 giây"), (30_000, "30 giây"), (60_000, "1 phút")];
+const INTERVALS: [u32; 6] = [1000, 2500, 5000, 10_000, 30_000, 60_000];
+
+fn interval_name(ms: u32) -> String {
+    match ms {
+        60_000 => tr!("1 phút", "1 min").into(),
+        _ if INTERVALS.contains(&ms) => trf!("{} giây", "{} s", format::seconds(ms)),
+        _ => tr!("nhịp riêng", "own interval").into(),
+    }
+}
 
 /// Những lựa chọn khi xem một đích.
 pub struct View {
@@ -92,7 +100,12 @@ impl Page<'_> {
                 header(ui, target, monitor, &mut view.removing);
                 match &target.problem {
                     Some(problem) => targets::problem(ui, problem),
-                    None => _ = ui.label("Đang đo vòng đầu tiên, vài giây nữa sẽ có số liệu."),
+                    None => {
+                        _ = ui.label(tr!(
+                            "Đang đo vòng đầu tiên, vài giây nữa sẽ có số liệu.",
+                            "First round in progress, data will appear in a few seconds."
+                        ))
+                    }
                 }
             });
         } else {
@@ -122,11 +135,12 @@ impl Page<'_> {
             Panel::bottom("chưa đổi đường").frame(frame).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let since = target.routes.first().map_or(now, |route| route.first);
-                    ui.label(format!(
+                    ui.label(trf!(
                         "Chưa thấy đổi đường từ {}. Khi có, đường cũ và đường mới sẽ hiện cạnh nhau ở đây.",
+                        "No route changes seen since {}. When there is one, the old and new routes will appear side by side here.",
                         moment(since, now)
                     ));
-                    if ui.button("So sánh hai thời điểm").clicked() {
+                    if ui.button(tr!("So sánh hai thời điểm", "Compare two moments")).clicked() {
                         compare_two_times(target, view, now);
                     }
                 });
@@ -148,9 +162,9 @@ impl Page<'_> {
                 |ui| compare::list(ui, target, Some(pick), now),
                 |ui| match answer {
                     Some(Ok(Some(comparison))) => compare::table(ui, comparison, names, pick, now),
-                    Some(Ok(None)) => _ = ui.label("Chưa có đường nào để so sánh."),
-                    Some(Err(error)) => targets::problem(ui, &format!("Không đọc được lịch sử: {error}")),
-                    None => _ = ui.label(RichText::new("Đang đọc lịch sử…").weak()),
+                    Some(Ok(None)) => _ = ui.label(tr!("Chưa có đường nào để so sánh.", "There is no route to compare yet.")),
+                    Some(Err(error)) => targets::problem(ui, &trf!("Không đọc được lịch sử: {error}", "Cannot read the history: {error}")),
+                    None => _ = ui.label(RichText::new(tr!("Đang đọc lịch sử…", "Reading the history…")).weak()),
                 },
             );
             match choice {
@@ -172,18 +186,21 @@ impl Page<'_> {
             targets::problem(ui, problem);
         }
         let Some(RouteRow { route, .. }) = route else {
-            ui.label("Chưa hop nào trả lời. Kiểm tra mạng của máy này, hoặc tường lửa có thể đang chặn ping.");
+            ui.label(tr!(
+                "Chưa hop nào trả lời. Kiểm tra mạng của máy này, hoặc tường lửa có thể đang chặn ping.",
+                "No hop has replied yet. Check this computer's network, or a firewall may be blocking pings."
+            ));
             return None;
         };
         view::ask(window, now, self.history);
         let span = match view::span(target, window, now, self.history) {
             Some(Ok(span)) => span,
             Some(Err(error)) => {
-                targets::problem(ui, &format!("Không đọc được lịch sử: {error}"));
+                targets::problem(ui, &trf!("Không đọc được lịch sử: {error}", "Cannot read the history: {error}"));
                 return None;
             }
             None => {
-                ui.label(RichText::new("Đang đọc lịch sử…").weak());
+                ui.label(RichText::new(tr!("Đang đọc lịch sử…", "Reading the history…")).weak());
                 return None;
             }
         };
@@ -244,11 +261,11 @@ fn title(ui: &mut Ui, view: &mut View, subject: Subject, route: &Route, names: &
     graph::title(ui, switch, |ui| {
         let list = |ui: &mut Ui| {
             // Đứng đầu, vì đường dài thì danh sách hop phải cuộn mới thấy hết.
-            let hidden = ui.button("Ẩn đồ thị này").clicked().then_some(None);
+            let hidden = ui.button(tr!("Ẩn đồ thị này", "Hide this graph")).clicked().then_some(None);
             ui.separator();
             hidden.or(graph::hops(ui, route, names, subject, |other| graphs.has(other)).map(Some))
         };
-        chosen = graph::menu(ui, &capitalized(&name), &format!("Đang vẽ {name}"), list).flatten();
+        chosen = graph::menu(ui, &capitalized(&name), &trf!("Đang vẽ {name}", "Showing {name}"), list).flatten();
         graph::note(ui, &subject.detail(route, names));
     });
     match chosen {
@@ -269,13 +286,24 @@ fn title(ui: &mut Ui, view: &mut View, subject: Subject, route: &Route, names: &
 /// Hàng chọn nhanh những hop có đồ thị, và nút xuất hình. Trả về `true` khi nút đó được bấm.
 fn controls(ui: &mut Ui, graphs: &mut Graphs) -> bool {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Theo thời gian").font(bold(BODY)));
-        ui.selectable_value(graphs, Graphs::only(Subject::Destination), "Chỉ đích");
-        ui.selectable_value(graphs, Graphs::All, "Tất cả hop");
+        ui.label(RichText::new(tr!("Theo thời gian", "Over time")).font(bold(BODY)));
+        ui.selectable_value(graphs, Graphs::only(Subject::Destination), tr!("Chỉ đích", "Target only"));
+        ui.selectable_value(graphs, Graphs::All, tr!("Tất cả hop", "All hops"));
         let buttons = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let exports = ui.add_enabled(*graphs != Graphs::Some(BTreeSet::new()), Button::new("Xuất báo cáo")).clicked();
+            let exports =
+                ui.add_enabled(*graphs != Graphs::Some(BTreeSet::new()), Button::new(tr!("Xuất báo cáo", "Export report"))).clicked();
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.add(Label::new(RichText::new("Bấm vào hop ở bảng trên để thêm hoặc bớt đồ thị").small().weak()).truncate());
+                ui.add(
+                    Label::new(
+                        RichText::new(tr!(
+                            "Bấm vào hop ở bảng trên để thêm hoặc bớt đồ thị",
+                            "Click a hop in the table above to add or remove its graph"
+                        ))
+                        .small()
+                        .weak(),
+                    )
+                    .truncate(),
+                );
             });
             exports
         });
@@ -293,21 +321,20 @@ fn header(ui: &mut Ui, target: &Target, monitor: &Monitor, removing: &mut bool) 
         }
         ports(ui, target);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.button("Xoá").clicked() {
+            if ui.button(tr!("Xoá", "Remove")).clicked() {
                 *removing = true;
             }
-            if ui.button(if row.paused { "Đo tiếp" } else { "Tạm dừng" }).clicked() {
+            if ui.button(if row.paused { tr!("Đo tiếp", "Resume") } else { tr!("Tạm dừng", "Pause") }).clicked() {
                 monitor.set_paused(row.id, !row.paused);
             }
-            let name = |ms: u32| INTERVALS.iter().find(|(known, _)| *known == ms).map_or("nhịp riêng", |(_, name)| name);
-            let choices = ComboBox::from_id_salt("nhịp đo").width(90.0).selected_text(name(row.interval_ms)).show_ui(ui, |ui| {
-                for (ms, name) in INTERVALS {
-                    if ui.selectable_label(row.interval_ms == ms, name).clicked() {
+            let choices = ComboBox::from_id_salt("nhịp đo").width(90.0).selected_text(interval_name(row.interval_ms)).show_ui(ui, |ui| {
+                for ms in INTERVALS {
+                    if ui.selectable_label(row.interval_ms == ms, interval_name(ms)).clicked() {
                         monitor.set_interval(row.id, ms);
                     }
                 }
             });
-            let label = ui.label("Đo mỗi");
+            let label = ui.label(tr!("Đo mỗi", "Every"));
             choices.response.labelled_by(label.id);
         });
     });
@@ -340,7 +367,7 @@ fn ports(ui: &mut Ui, target: &Target) {
     worst.paint(ui.painter(), pos2(rect.left() + 12.0, rect.center().y), theme::palette(ui));
     let words = rect.with_min_x(rect.left() + 22.0);
     draw::text(ui.painter(), words, Align2::LEFT_CENTER, names.join(", "), regular(BODY), theme::palette(ui).muted);
-    let label = format!("Cổng đang canh: {}", told().collect::<Vec<_>>().join("; "));
+    let label = trf!("Cổng đang canh: {}", "Watched ports: {}", told().collect::<Vec<_>>().join("; "));
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &label));
     response.on_hover_ui(|ui| told().for_each(|line| _ = ui.label(line)));
 }
@@ -348,16 +375,23 @@ fn ports(ui: &mut Ui, target: &Target) {
 fn confirm_removal(ui: &Ui, target: &Target, monitor: &Monitor, removing: &mut bool) {
     let modal = Modal::new(Id::unique("xoá đích")).show(ui.ctx(), |ui| {
         ui.set_width(360.0);
-        ui.label(RichText::new(format!("Xoá {}?", target.row.name())).font(bold(16.0)));
+        ui.label(RichText::new(trf!("Xoá {}?", "Remove {}?", target.row.name())).font(bold(16.0)));
         let changes = target.routes.iter().filter(|route| !route.baseline).count();
-        let kept = if changes > 0 { format!("Lịch sử đo và {changes} lần đổi đường") } else { "Lịch sử đo".into() };
-        ui.label(format!("{kept} của đích này sẽ mất hẳn, không lấy lại được."));
+        let kept = if changes > 0 {
+            trf!("Lịch sử đo và {changes} lần đổi đường", "The history and the route changes recorded so far ({changes})")
+        } else {
+            tr!("Lịch sử đo", "The history").into()
+        };
+        ui.label(trf!(
+            "{kept} của đích này sẽ mất hẳn, không lấy lại được.",
+            "{kept} of this target will be gone for good and cannot be recovered."
+        ));
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.button("Giữ lại").clicked() {
+            if ui.button(tr!("Giữ lại", "Keep")).clicked() {
                 *removing = false;
             }
-            if ui.button("Xoá hẳn").clicked() {
+            if ui.button(tr!("Xoá hẳn", "Remove")).clicked() {
                 monitor.remove(target.row.id);
                 *removing = false;
             }
@@ -389,11 +423,14 @@ fn period_bar(ui: &mut Ui, view: &mut View, route: Option<&RouteRow>, window: Wi
 /// Nhắc rằng bảng hop không tính cả khoảng đang xem.
 fn since_change(ui: &mut Ui, at: &str) {
     let palette = theme::palette(ui);
-    let text = format!("Số liệu tính từ {at}");
+    let text = trf!("Số liệu tính từ {at}", "Data since {at}");
     let galley = ui.painter().layout_no_wrap(text.clone(), regular(SMALL), palette.muted);
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 16.0, 28.0), Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
     draw::diamond(ui.painter(), pos2(rect.left() + 5.0, rect.center().y), 4.5, palette.detour, Stroke::NONE);
     ui.painter().galley(pos2(rect.left() + 16.0, rect.center().y - galley.size().y / 2.0), galley, palette.muted);
-    response.on_hover_text(format!("Đường đi đổi lúc {at}, nên bảng bên dưới chỉ tính số đo từ lúc đó."));
+    response.on_hover_text(trf!(
+        "Đường đi đổi lúc {at}, nên bảng bên dưới chỉ tính số đo từ lúc đó.",
+        "Latest route change: {at}. The table below only counts measurements since then."
+    ));
 }

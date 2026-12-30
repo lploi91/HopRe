@@ -4,12 +4,14 @@ use super::Source;
 use crate::alert::Topic;
 use crate::format::{self, Scale, capitalized};
 use crate::history::{self, Reading, Window};
+use crate::lang::lang;
 use crate::model::Millis;
 use crate::route::Route;
 use crate::route::diff::{RowKind, align};
 use crate::stats::{Bucket, HopStats, MINUTE, carried_loss};
 use crate::store::{RouteRow, Store};
 use crate::{AUTHOR_PAGE, NAME, report};
+use crate::{tr, trf};
 use anyhow::Result;
 use std::fmt::{Display, Write};
 use std::net::IpAddr;
@@ -36,11 +38,11 @@ footer{margin-top:40px;padding-top:12px;border-top:1px solid var(--line)}a{color
 pub fn write(store: &Store, sources: &[Source], range: &Range<Millis>, now: Millis) -> Result<String> {
     let period = report::title(range);
     let name = match sources {
-        [only] => format!("Báo cáo {}", only.row.name()),
-        _ => format!("Báo cáo {} đích", sources.len()),
+        [only] => trf!("Báo cáo {}", "Report for {}", only.row.name()),
+        _ => trf!("Báo cáo {} đích", "Report for {} targets", sources.len()),
     };
     let mut page = String::new();
-    write!(page, "<!doctype html>\n<html lang=\"vi\">\n<meta charset=\"utf-8\">\n")?;
+    write!(page, "<!doctype html>\n<html lang=\"{}\">\n<meta charset=\"utf-8\">\n", lang().code())?;
     write!(
         page,
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>{}, {}</title>\n",
@@ -49,14 +51,21 @@ pub fn write(store: &Store, sources: &[Source], range: &Range<Millis>, now: Mill
     )?;
     writeln!(page, "<style>{STYLE}</style>\n<h1>{}</h1>\n<p>{}</p>", escape(&name), escape(&period))?;
     if range.end - now >= MINUTE {
-        writeln!(page, "<p class=\"muted\">Số đo tới {}</p>", format::exact(now))?;
+        writeln!(page, "{}", trf!("<p class=\"muted\">Số đo tới {}</p>", "<p class=\"muted\">Measured until {}</p>", format::exact(now)))?;
     }
     for source in sources {
         section(&mut page, store, source, range, now, sources.len() > 1)?;
     }
     let link = AUTHOR_PAGE.trim_start_matches("https://");
     let made = format::exact(now);
-    write!(page, "<footer>Lập bằng {NAME} lúc {made}. Tác giả: <a href=\"{AUTHOR_PAGE}\">{link}</a></footer>\n</html>\n")?;
+    write!(
+        page,
+        "{}",
+        trf!(
+            "<footer>Lập bằng {NAME} lúc {made}. Tác giả: <a href=\"{AUTHOR_PAGE}\">{link}</a></footer>\n</html>\n",
+            "<footer>Made with {NAME} on {made}. Author: <a href=\"{AUTHOR_PAGE}\">{link}</a></footer>\n</html>\n"
+        )
+    )?;
     Ok(page)
 }
 
@@ -66,7 +75,7 @@ fn section(page: &mut String, store: &Store, source: &Source, range: &Range<Mill
         writeln!(page, "<h2>{}</h2>", escape(&source.row.name()))?;
     }
     if addr != source.row.name() {
-        writeln!(page, "<p class=\"muted\">Địa chỉ {addr}</p>")?;
+        writeln!(page, "{}", trf!("<p class=\"muted\">Địa chỉ {addr}</p>", "<p class=\"muted\">Address {addr}</p>"))?;
     }
     let route = report::route_at(&source.routes, range.end - 1);
     let reading = read(store, source, range, route)?;
@@ -83,24 +92,40 @@ fn section(page: &mut String, store: &Store, source: &Source, range: &Range<Mill
     let marks: Vec<Millis> = if source.shows_changes { changes.iter().map(|pair| pair[1].first).collect() } else { Vec::new() };
     for graph in &source.graphs {
         let (name, buckets) = match graph {
-            None => ("tới đích".into(), Some(&series.destination)),
-            Some(hop) => (format!("tới hop {}", hop + 1), series.hops.get(*hop)),
+            None => (tr!("tới đích", "to the target").into(), Some(&series.destination)),
+            Some(hop) => (trf!("tới hop {}", "to hop {}", hop + 1), series.hops.get(*hop)),
         };
         if let Some(buckets) = buckets {
-            writeln!(page, "<h3>Độ trễ {name}</h3>")?;
+            writeln!(page, "{}", trf!("<h3>Độ trễ {name}</h3>", "<h3>Latency {name}</h3>"))?;
             chart(page, buckets, range, &marks)?;
         }
     }
-    let detour = if marks.is_empty() { "" } else { " Vạch đứt màu cam là lúc đổi đường." };
+    let detour = if marks.is_empty() {
+        ""
+    } else {
+        tr!(" Vạch đứt màu cam là lúc đổi đường.", " Dashed orange lines mark route changes.")
+    };
     writeln!(
         page,
-        "<p class=\"muted\">Xanh đậm là trung bình, xanh nhạt lên tới mức cao nhất. Vạch đỏ ở dưới là mất gói.{detour} Chỗ trống không có vạch đỏ là lúc không đo.</p>"
+        "{}",
+        trf!(
+            "<p class=\"muted\">Xanh đậm là trung bình, xanh nhạt lên tới mức cao nhất. Vạch đỏ ở dưới là mất gói.{detour} Chỗ trống không có vạch đỏ là lúc không đo.</p>",
+            "<p class=\"muted\">Dark blue is the average, light blue reaches up to the highest value. Red bars at the bottom are packet loss.{detour} Gaps without a red bar are times when nothing was measured.</p>"
+        )
     )?;
     if let Some(row) = route {
         hops(page, source, &row.route, &stats, total.sent)?;
         let from = row.first.max(range.start);
         if from > range.start {
-            writeln!(page, "<p class=\"muted\">Bảng này tính từ {}, lúc đường đang dùng bắt đầu.</p>", format::clock(from, true))?;
+            writeln!(
+                page,
+                "{}",
+                trf!(
+                    "<p class=\"muted\">Bảng này tính từ {}, lúc đường đang dùng bắt đầu.</p>",
+                    "<p class=\"muted\">This table starts at {}, when the current route came into use.</p>",
+                    format::clock(from, true)
+                )
+            )?;
         }
     }
     if source.shows_changes {
@@ -130,29 +155,36 @@ fn verdict(source: &Source, total: &Bucket, route: Option<&Route>, stats: &[HopS
     let limit = source.rules.loss.value;
     let loss = total.lost as f32 / total.sent.max(1) as f32;
     if total.sent == 0 {
-        return "Không có số đo trong khoảng này.".into();
+        return tr!("Không có số đo trong khoảng này.", "There are no measurements in this period.").into();
     }
     if total.lost == total.sent {
-        return "Đích không trả lời ping lần nào trong khoảng này.".into();
+        return tr!("Đích không trả lời ping lần nào trong khoảng này.", "The target did not answer a single ping in this period.").into();
     }
     if total.lost == 0 {
-        return "Không mất gói nào tới đích.".into();
+        return tr!("Không mất gói nào tới đích.", "No packets to the target were lost.").into();
     }
-    let told = format!("Mất {} số gói tới đích", format::percent(loss));
+    let told = trf!("Mất {} số gói tới đích", "{} of packets to the target were lost", format::percent(loss));
     let is_heavy = |loss: f32| loss * 100.0 >= limit as f32;
     if !is_heavy(loss) {
-        return format!("{told}, dưới mức {limit}%.");
+        return trf!("{told}, dưới mức {limit}%.", "{told}, below the {limit}% limit.");
     }
-    let told = format!("{told}, chạm mức {limit}%.");
+    let told = trf!("{told}, chạm mức {limit}%.", "{told}, at or over the {limit}% limit.");
     let Some(route) = route.filter(|route| route.reached) else { return told };
     let carried = carried_loss(&stats[..stats.len().min(route.hops.len())]);
     // Hop im lặng không cho biết gì, nên bắt đầu từ hop đầu tiên có trả lời.
     let start = carried.iter().zip(stats).position(|(carried, own)| is_heavy(*carried) && own.avg_us.is_some());
     match start {
         Some(hop) if hop + 1 < route.hops.len() => {
-            format!("{told} Mất gói kéo dài liên tục từ hop {} tới đích, nên kiểm tra từ hop này.", hop + 1)
+            trf!(
+                "{told} Mất gói kéo dài liên tục từ hop {} tới đích, nên kiểm tra từ hop này.",
+                "{told} The loss continues all the way from hop {} to the target, so start checking at this hop.",
+                hop + 1
+            )
         }
-        Some(_) => format!("{told} Các hop phía trước không mất nhiều như vậy, nên kiểm tra ở đích hoặc đoạn cuối."),
+        Some(_) => trf!(
+            "{told} Các hop phía trước không mất nhiều như vậy, nên kiểm tra ở đích hoặc đoạn cuối.",
+            "{told} Earlier hops did not lose as much, so check the target or the last stretch."
+        ),
         None => told,
     }
 }
@@ -160,11 +192,11 @@ fn verdict(source: &Source, total: &Bucket, route: Option<&Route>, stats: &[HopS
 fn summary(page: &mut String, total: &Bucket) -> Result<()> {
     let latency = |us: u32| if total.lost == total.sent { "–".into() } else { format!("{} ms", format::ms(us)) };
     let cells = [
-        ("Số gói đã gửi", format::count(total.sent)),
-        ("Mất gói", format::percent(total.lost as f32 / total.sent as f32)),
-        ("Trung bình", latency(total.avg_us().unwrap_or(0))),
-        ("Thấp nhất", latency(total.min_us)),
-        ("Cao nhất", latency(total.max_us)),
+        (tr!("Số gói đã gửi", "Packets sent"), format::count(total.sent)),
+        (tr!("Mất gói", "Packet loss"), format::percent(total.lost as f32 / total.sent as f32)),
+        (tr!("Trung bình", "Average"), latency(total.avg_us().unwrap_or(0))),
+        (tr!("Thấp nhất", "Lowest"), latency(total.min_us)),
+        (tr!("Cao nhất", "Highest"), latency(total.max_us)),
     ];
     table(page, &cells.each_ref().map(|(name, _)| (*name, true)), [cells.map(|(_, value)| escape(&value))])
 }
@@ -181,7 +213,14 @@ fn chart(page: &mut String, buckets: &[Bucket], range: &Range<Millis>, changes: 
     let y = |ms: f64| FLOOR - ms / f64::from(scale.top) * (FLOOR - TOP);
     let length = (range.end - range.start) as f64;
     let x = |at: Millis| LEFT + (at - range.start) as f64 / length * (RIGHT - LEFT);
-    writeln!(page, "<svg viewBox=\"0 0 1060 260\" role=\"img\" aria-label=\"Đồ thị độ trễ và mất gói\">")?;
+    writeln!(
+        page,
+        "{}",
+        trf!(
+            "<svg viewBox=\"0 0 1060 260\" role=\"img\" aria-label=\"Đồ thị độ trễ và mất gói\">",
+            "<svg viewBox=\"0 0 1060 260\" role=\"img\" aria-label=\"Latency and packet loss graph\">"
+        )
+    )?;
     for (value, text) in scale.ticks() {
         let y = y(f64::from(value));
         let unit = if value >= scale.top - scale.step / 2.0 { " ms" } else { "" };
@@ -210,12 +249,12 @@ fn chart(page: &mut String, buckets: &[Bucket], range: &Range<Millis>, changes: 
             write!(page, "{}{}", bar("span", most, least), bar("avg", average, FLOOR))?;
             write!(told, ": {} ms", format::ms(bucket.avg_us().unwrap_or(0)))?;
             if bucket.min_us != bucket.max_us {
-                write!(told, " ({} tới {})", format::ms(bucket.min_us), format::ms(bucket.max_us))?;
+                write!(told, "{}", trf!(" ({} tới {})", " ({} to {})", format::ms(bucket.min_us), format::ms(bucket.max_us)))?;
             }
         }
         if bucket.lost > 0 {
             write!(page, "{}", bar("lost", FLOOR + LOSS - (LOSS - 4.0) * f64::from(loss.max(0.15)), FLOOR + LOSS))?;
-            write!(told, ", mất gói {}", format::percent(loss))?;
+            write!(told, "{}", trf!(", mất gói {}", ", packet loss {}", format::percent(loss)))?;
         }
         writeln!(page, "{}<title>{told}</title></g>", bar("hit", TOP, FLOOR + LOSS))?;
     }
@@ -223,8 +262,12 @@ fn chart(page: &mut String, buckets: &[Bucket], range: &Range<Millis>, changes: 
         let (x, told) = (x(*at), format::clock(*at, true));
         writeln!(
             page,
-            "<line class=\"change\" x1=\"{x:.1}\" x2=\"{x:.1}\" y1=\"{TOP}\" y2=\"{}\"><title>{told}: đổi đường</title></line>",
-            FLOOR + LOSS
+            "{}",
+            trf!(
+                "<line class=\"change\" x1=\"{x:.1}\" x2=\"{x:.1}\" y1=\"{TOP}\" y2=\"{}\"><title>{told}: đổi đường</title></line>",
+                "<line class=\"change\" x1=\"{x:.1}\" x2=\"{x:.1}\" y1=\"{TOP}\" y2=\"{}\"><title>{told}: route changed</title></line>",
+                FLOOR + LOSS
+            )
         )?;
     }
     writeln!(page, "</svg>")?;
@@ -232,7 +275,7 @@ fn chart(page: &mut String, buckets: &[Bucket], range: &Range<Millis>, changes: 
 }
 
 fn hops(page: &mut String, source: &Source, route: &Route, stats: &[HopStats], sent: u32) -> Result<()> {
-    writeln!(page, "<h3>Đường đi</h3>")?;
+    writeln!(page, "{}", trf!("<h3>Đường đi</h3>", "<h3>Route</h3>"))?;
     let carried = carried_loss(&stats[..stats.len().min(route.hops.len())]);
     let row = |name: String, addr: Option<IpAddr>, stats: &HopStats, carried: f32| {
         let host = addr.and_then(|addr| source.names.get(&addr)?.clone()).unwrap_or_default();
@@ -240,30 +283,41 @@ fn hops(page: &mut String, source: &Source, route: &Route, stats: &[HopStats], s
         let loss = match stats.avg_us {
             None => format!("<span class=\"muted\">{loss}</span>"),
             Some(_) if carried > 0.0 => format!("<span class=\"bad\">{loss}</span>"),
-            Some(_) if stats.lost > 0 => format!("<span class=\"muted\">{loss}, riêng router này</span>"),
+            Some(_) if stats.lost > 0 => {
+                trf!("<span class=\"muted\">{loss}, riêng router này</span>", "<span class=\"muted\">{loss}, this router only</span>")
+            }
             Some(_) => loss,
         };
         let [average, least, most, jitter] = [stats.avg_us, stats.min_us, stats.max_us, stats.jitter_us].map(format::ms_or_dash);
-        [name, addr.map_or("không trả lời".into(), |addr| addr.to_string()), escape(&host), loss, average, least, most, jitter]
+        [
+            name,
+            addr.map_or(tr!("không trả lời", "no reply").into(), |addr| addr.to_string()),
+            escape(&host),
+            loss,
+            average,
+            least,
+            most,
+            jitter,
+        ]
     };
     let nothing = HopStats::default();
     let mut rows: Vec<_> = (0..route.hops.len())
         .map(|hop| {
-            let name = if route.reached && hop + 1 == route.hops.len() { "Đích".into() } else { (hop + 1).to_string() };
+            let name = if route.reached && hop + 1 == route.hops.len() { tr!("Đích", "Target").into() } else { (hop + 1).to_string() };
             row(name, route.addr(hop), stats.get(hop).unwrap_or(&nothing), carried.get(hop).copied().unwrap_or(0.0))
         })
         .collect();
     if !route.reached {
-        rows.push(row("Đích".into(), Some(source.row.addr), &HopStats { sent, lost: sent, ..nothing }, 0.0));
+        rows.push(row(tr!("Đích", "Target").into(), Some(source.row.addr), &HopStats { sent, lost: sent, ..nothing }, 0.0));
     }
     let head = [
         ("Hop", false),
-        ("Địa chỉ", false),
-        ("Tên máy", false),
-        ("Mất gói", true),
-        ("Trung bình (ms)", true),
-        ("Thấp nhất", true),
-        ("Cao nhất", true),
+        (tr!("Địa chỉ", "Address"), false),
+        (tr!("Tên máy", "Host name"), false),
+        (tr!("Mất gói", "Packet loss"), true),
+        (tr!("Trung bình (ms)", "Average (ms)"), true),
+        (tr!("Thấp nhất", "Lowest"), true),
+        (tr!("Cao nhất", "Highest"), true),
         ("Jitter", true),
     ];
     table(page, &head, rows)
@@ -271,16 +325,16 @@ fn hops(page: &mut String, source: &Source, route: &Route, stats: &[HopStats], s
 
 fn route_changes(page: &mut String, changes: &[&[RouteRow]]) -> Result<()> {
     if changes.is_empty() {
-        writeln!(page, "<h3>Không đổi đường lần nào</h3>")?;
+        writeln!(page, "{}", trf!("<h3>Không đổi đường lần nào</h3>", "<h3>No route changes</h3>"))?;
         return Ok(());
     }
-    writeln!(page, "<h3>Đổi đường {} lần</h3>", changes.len())?;
+    writeln!(page, "{}", trf!("<h3>Đổi đường {} lần</h3>", "<h3>Route changes: {}</h3>", changes.len()))?;
     let mut rows = Vec::new();
     for pair in changes {
         let (old, new) = (&pair[0].route, &pair[1].route);
         let told = |route: &Route, hop: Option<usize>| {
-            hop.map_or("không có".into(), |hop| {
-                route.addr(hop).map_or("không trả lời".into(), |addr| format!("{addr} (hop {})", hop + 1))
+            hop.map_or(tr!("không có", "none").into(), |hop| {
+                route.addr(hop).map_or(tr!("không trả lời", "no reply").into(), |addr| format!("{addr} (hop {})", hop + 1))
             })
         };
         let mut time = format::clock(pair[1].first, true);
@@ -289,17 +343,21 @@ fn route_changes(page: &mut String, changes: &[&[RouteRow]]) -> Result<()> {
             rows.push([std::mem::take(&mut time), told(old, row.old), told(new, row.new)]);
         }
     }
-    table(page, &[("Lúc", false), ("Đường cũ", false), ("Đường mới", false)], rows)
+    table(page, &[(tr!("Lúc", "Time"), false), (tr!("Đường cũ", "Old route"), false), (tr!("Đường mới", "New route"), false)], rows)
 }
 
 /// Mất kết nối và các cảnh báo khác.
 fn incidents(page: &mut String, reading: &Reading, range: &Range<Millis>, now: Millis) -> Result<()> {
     let outages = report::outages(&reading.events, range, now);
     if outages.is_empty() {
-        writeln!(page, "<h3>Không mất kết nối lần nào</h3>")?;
+        writeln!(page, "{}", trf!("<h3>Không mất kết nối lần nào</h3>", "<h3>No outages</h3>"))?;
     } else {
         let total = format::exact_duration(report::total(&outages));
-        writeln!(page, "<h3>Mất kết nối {} lần, tổng cộng {total}</h3>", outages.len())?;
+        writeln!(
+            page,
+            "{}",
+            trf!("<h3>Mất kết nối {} lần, tổng cộng {total}</h3>", "<h3>Outages: {}, {total} in total</h3>", outages.len())
+        )?;
     }
     let rows: Vec<_> = reading
         .events
@@ -312,7 +370,7 @@ fn incidents(page: &mut String, reading: &Reading, range: &Range<Millis>, now: M
     if rows.is_empty() {
         return Ok(());
     }
-    table(page, &[("Bắt đầu", false), ("Sự việc", false), ("Kéo dài", false)], rows)
+    table(page, &[(tr!("Bắt đầu", "Start"), false), (tr!("Sự việc", "Event"), false), (tr!("Kéo dài", "Duration"), false)], rows)
 }
 
 /// Mỗi cột có tên, và có phải là cột số hay không. Nội dung các ô là HTML sẵn.
@@ -343,6 +401,7 @@ fn escape(text: &(impl Display + ?Sized)) -> String {
 mod tests {
     use super::*;
     use crate::format::HOUR;
+    use crate::lang::testing::in_english;
     use crate::report::testing::{START, measured};
     use crate::route::testing::{DEST, ip};
 
@@ -397,5 +456,19 @@ mod tests {
         let (_dir, store, source) = measured();
         let page = write(&store, &[source], &(START - 2 * HOUR..START - HOUR), START).unwrap();
         assert!(page.contains("Không có số đo trong khoảng này.") && !page.contains("<svg"));
+    }
+
+    #[test]
+    fn page_can_be_written_in_english() {
+        let (_dir, store, source) = measured();
+        let write =
+            |range: Range<Millis>| in_english(&[], || write(&store, std::slice::from_ref(&source), &range, START + 4 * MINUTE).unwrap());
+        let page = write(START..START + HOUR);
+        for text in
+            ["<html lang=\"en\">", "Report for a.vn", "of packets to the target were lost", "Latency to the target", "Route changes: 1"]
+        {
+            assert!(page.contains(text), "thiếu “{text}”:\n{page}");
+        }
+        assert!(write(START - 2 * HOUR..START - HOUR).contains("There are no measurements in this period."));
     }
 }

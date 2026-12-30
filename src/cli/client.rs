@@ -4,9 +4,11 @@ use super::args::{self, BotAct, Command};
 use super::server::{self, SOCKET};
 use super::table::clip;
 use crate::home::cli_data_dir;
+use crate::lang::{Lang, set_lang, with_lang};
 use crate::report::file;
 use crate::send::{Service, Token};
 use crate::{AUTHOR_PAGE, NAME};
+use crate::{tr, trf};
 use nix::libc;
 use nix::sys::termios::{LocalFlags, SetArg, SpecialCharacterIndices, tcgetattr, tcsetattr};
 use serde_json::{Value, json};
@@ -20,8 +22,12 @@ use std::time::Duration;
 
 /// Socket của dịch vụ do `install.sh` tạo.
 const SERVICE_SOCKET: &str = "/run/hopre/hopre.sock";
+/// Thư mục dữ liệu của dịch vụ đó.
+const SERVICE_DATA: &str = "/var/lib/hopre";
 
-const HELP: &str = "\
+fn help() -> &'static str {
+    tr!(
+        "\
 Theo dõi traceroute tới nhiều đích suốt ngày đêm, không cần màn hình.
 
 Cách dùng: hopre-cli LỆNH
@@ -50,17 +56,61 @@ Cảnh báo
 
 Báo cáo, lưu vào thư mục đang đứng
   report [ĐÍCH...] [--hour|--day|--month] [--ago SỐ] [--csv] [--out THƯ-MỤC]
+                               Thêm --lang en để có báo cáo tiếng Anh
   report [ĐÍCH...] --from \"26/12 8h\" [--to \"26/12 17h30\"] [--csv]
                                Mặc định là hôm nay. --ago 1 là hôm qua, tháng trước...
 
 Chạy
   run [--data THƯ-MỤC] [--socket TỆP]
                                Đo cho tới khi bị dừng. Dịch vụ cài bằng install.sh chạy lệnh này
+  lang [vi|en]                 Đổi tiếng của các lệnh, tin nhắn và báo cáo
   version
-";
+",
+        "\
+Monitors traceroutes to many targets around the clock, no screen needed.
+
+Usage: hopre-cli COMMAND
+
+Targets
+  add [-4] [-6] TARGET...      Monitor a domain name or IP address. Both -4 and -6 measures both
+  list                         The monitored targets
+  pause TARGET..., resume TARGET...
+  interval TARGET SECONDS      Change how often to measure
+  remove [--yes] TARGET...     Stop monitoring and delete the history of the target
+
+View
+  show TARGET                  Hop table of a target
+  watch [TARGET]               Like show and list, updated every second. Ctrl+C to leave
+  changes TARGET [NUMBER]      Old and new routes side by side; 1 is the latest change
+  events [LINES]               Log: lost connections, route changes, limits passed
+
+Alerts
+  alert TARGET                 What is being alerted about
+  alert TARGET down|route on|off Alert when the target is down, when the route changes
+  alert TARGET slow MS|off     Alert when the one-minute average latency is over this
+  alert TARGET loss PERCENT|off Alert when packet loss in 5 minutes is over this
+  alert TARGET tcp:443 [off]   Watch a port, tcp or udp
+  bot                          Where alerts are being sent
+  bot link|test|on|off|unlink telegram|zalo
+
+Reports, saved in the current folder
+  report [TARGET...] [--hour|--day|--month] [--ago NUMBER] [--csv] [--out FOLDER]
+                               Add --lang vi for a report in Vietnamese
+  report [TARGET...] --from \"26 Dec 8:00\" [--to \"26 Dec 17:30\"] [--csv]
+                               Today by default. --ago 1 is yesterday, last month...
+
+Run
+  run [--data FOLDER] [--socket FILE]
+                               Measure until stopped. The service set up by install.sh runs this
+  lang [vi|en]                 Change the language of commands, messages and reports
+  version
+"
+    )
+}
 
 /// Làm theo những gì người dùng gõ. Trả về mã thoát: 0 là xong, 1 là không làm được, 2 là gõ sai.
 pub fn main(args: &[String]) -> u8 {
+    set_lang(chosen_lang().unwrap_or_default());
     let command = match args::parse(args) {
         Ok(command) => command,
         Err(reason) => {
@@ -69,7 +119,7 @@ pub fn main(args: &[String]) -> u8 {
         }
     };
     let done = match command {
-        Command::Help => say(HELP),
+        Command::Help => say(help()),
         Command::Version => say(&format!("{NAME} {}\n{AUTHOR_PAGE}\n", env!("CARGO_PKG_VERSION"))),
         Command::Run { data, socket } => server::run(data, socket),
         Command::Watch { host } => watch(host),
@@ -91,9 +141,26 @@ pub fn main(args: &[String]) -> u8 {
 fn say(text: &str) -> Result<(), String> {
     let mut out = io::stdout().lock();
     match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
-        Err(error) if error.kind() != ErrorKind::BrokenPipe => Err(format!("Không in ra được: {error}")),
+        Err(error) if error.kind() != ErrorKind::BrokenPipe => Err(trf!("Không in ra được: {error}", "Cannot print: {error}")),
         _ => Ok(()),
     }
+}
+
+/// Nơi chứa socket của người đang gõ lệnh, nếu họ tự chạy chứ không qua dịch vụ.
+fn own_socket() -> Option<PathBuf> {
+    let chosen = std::env::var_os("HOPRE_SOCKET").filter(|path| !path.is_empty()).map(PathBuf::from);
+    chosen.or_else(|| Some(cli_data_dir()?.join(SOCKET)))
+}
+
+/// Tiếng đã chọn bằng `hopre-cli lang`, đọc từ thư mục dữ liệu để biết được cả khi HopRe chưa chạy. `None` nếu chưa chọn, hoặc
+/// người này không được đọc thư mục đó.
+fn chosen_lang() -> Option<Lang> {
+    let own = own_socket().unwrap_or_default();
+    let mut folders = [own.parent().unwrap_or(&own), Path::new(SERVICE_DATA)];
+    if !own.exists() && Path::new(SERVICE_SOCKET).exists() {
+        folders.reverse();
+    }
+    folders.into_iter().find_map(Lang::saved)
 }
 
 fn complain(reason: &str) {
@@ -101,11 +168,10 @@ fn complain(reason: &str) {
 }
 
 fn connect() -> Result<UnixStream, String> {
-    let chosen = std::env::var_os("HOPRE_SOCKET").filter(|path| !path.is_empty()).map(PathBuf::from);
-    let places = match chosen {
-        Some(path) => vec![path],
-        None => cli_data_dir().map(|dir| dir.join(SOCKET)).into_iter().chain([SERVICE_SOCKET.into()]).collect(),
-    };
+    let mut places: Vec<PathBuf> = own_socket().into_iter().collect();
+    if std::env::var_os("HOPRE_SOCKET").is_none_or(|path| path.is_empty()) {
+        places.push(SERVICE_SOCKET.into());
+    }
     let mut problem = None;
     for place in places {
         match UnixStream::connect(&place) {
@@ -122,21 +188,30 @@ fn connect() -> Result<UnixStream, String> {
     } else {
         ("systemctl start hopre", "usermod -aG hopre $USER")
     };
-    Err(match problem {
-        None => format!(
+    let told = || match &problem {
+        None => trf!(
             "HopRe chưa chạy. Đã cài dịch vụ thì bật bằng: sudo {start}\n\
-             Chưa cài thì chạy ở một terminal khác: {program} run"
+             Chưa cài thì chạy ở một terminal khác: {program} run",
+            "HopRe is not running. If the service is installed, start it with: sudo {start}\n\
+             If not, run it in another terminal: {program} run"
         ),
-        Some((_, error)) if error.kind() == ErrorKind::PermissionDenied => format!(
+        Some((_, error)) if error.kind() == ErrorKind::PermissionDenied => trf!(
             "Bạn chưa có quyền điều khiển HopRe. Thêm sudo vào trước lệnh: sudo {program} ...\n\
-             Muốn khỏi cần sudo thì chạy lệnh này rồi đăng nhập lại: sudo {join}"
+             Muốn khỏi cần sudo thì chạy lệnh này rồi đăng nhập lại: sudo {join}",
+            "You do not have permission to control HopRe yet. Put sudo before the command: sudo {program} ...\n\
+             To do without sudo, run this command and then log in again: sudo {join}"
         ),
-        Some((place, error)) => format!("Không nối được tới {}: {error}", place.display()),
+        Some((place, error)) => trf!("Không nối được tới {}: {error}", "Cannot connect to {}: {error}", place.display()),
+    };
+    // Chưa biết người này đọc tiếng nào thì nói cả hai.
+    Err(match chosen_lang() {
+        Some(_) => told(),
+        None => format!("{}\n\n{}", with_lang(Lang::Vi, told), with_lang(Lang::En, told)),
     })
 }
 
 fn lost(error: io::Error) -> String {
-    format!("Mất liên lạc với HopRe: {error}")
+    trf!("Mất liên lạc với HopRe: {error}", "Lost contact with HopRe: {error}")
 }
 
 fn ask(out: &mut impl Write, request: &Value) -> Result<(), String> {
@@ -146,7 +221,7 @@ fn ask(out: &mut impl Write, request: &Value) -> Result<(), String> {
 fn hear(replies: &mut impl BufRead) -> Result<Value, String> {
     let mut line = String::new();
     if replies.read_line(&mut line).map_err(lost)? == 0 {
-        return Err("HopRe vừa dừng giữa chừng.".into());
+        return Err(tr!("HopRe vừa dừng giữa chừng.", "HopRe stopped half way.").into());
     }
     serde_json::from_str(&line).map_err(|error| lost(error.into()))
 }
@@ -171,7 +246,7 @@ fn request(args: &[String], folder: &Path) -> Result<String, String> {
                 if received == size { file.sync_all() } else { Err(ErrorKind::UnexpectedEof.into()) }
             };
             let path = file::save(folder, text("file"), text("ending"), receive)?;
-            saved += &format!("Đã lưu {}\n", path.display());
+            saved += &trf!("Đã lưu {}\n", "Saved {}\n", path.display());
             continue;
         }
         let text = reply["text"].as_str().unwrap_or_default();
@@ -185,12 +260,24 @@ fn relay(args: &[String], folder: &Path) -> Result<(), String> {
 
 fn confirm(hosts: &[String]) -> Result<(), String> {
     if !io::stdin().is_terminal() {
-        return Err("Lệnh này xoá cả lịch sử đo. Chắc chắn thì thêm --yes.".into());
+        return Err(tr!(
+            "Lệnh này xoá cả lịch sử đo. Chắc chắn thì thêm --yes.",
+            "This command also deletes the history. If you are sure, add --yes."
+        )
+        .into());
     }
-    say(&format!("Xoá {} cùng toàn bộ lịch sử đo? Gõ “co” để xoá: ", hosts.join(", ")))?;
+    say(&trf!(
+        "Xoá {} cùng toàn bộ lịch sử đo? Gõ “co” để xoá: ",
+        "Remove {} and all of its history? Type “yes” to remove: ",
+        hosts.join(", ")
+    ))?;
     let mut answer = String::new();
-    io::stdin().read_line(&mut answer).map_err(|error| format!("Không đọc được câu trả lời: {error}"))?;
-    if matches!(answer.trim().to_lowercase().as_str(), "co" | "có") { Ok(()) } else { Err("Không xoá gì.".into()) }
+    io::stdin().read_line(&mut answer).map_err(|error| trf!("Không đọc được câu trả lời: {error}", "Cannot read the answer: {error}"))?;
+    if matches!(answer.trim().to_lowercase().as_str(), "co" | "có" | "yes") {
+        Ok(())
+    } else {
+        Err(tr!("Không xoá gì.", "Nothing was removed.").into())
+    }
 }
 
 fn watch(host: Option<String>) -> Result<(), String> {
@@ -219,24 +306,41 @@ fn screen() -> (usize, usize) {
 
 fn link(service: Service) -> Result<(), String> {
     if !io::stdin().is_terminal() {
-        return Err("Lệnh này cần gõ trực tiếp trong terminal, vì phải chọn người nhận.".into());
+        return Err(tr!(
+            "Lệnh này cần gõ trực tiếp trong terminal, vì phải chọn người nhận.",
+            "This command must be typed in a terminal, because you have to choose the recipient."
+        )
+        .into());
     }
     // Kiểm tra trước, để không bắt người dùng đi lấy mã rồi mới báo là chưa chạy.
     drop(connect()?);
     say(&match service {
-        Service::Zalo => "1. Trong Zalo, tìm “Zalo Bot Manager” rồi chọn “Tạo bot”. Tên bot phải bắt đầu bằng chữ “Bot”.\n\
-             2. Zalo gửi mã của bot vào tin nhắn. Chép mã đó, dán vào đây rồi nhấn Enter. Mã không hiện ra khi dán.\n"
-            .to_owned(),
-        Service::Telegram => "1. Trong Telegram, tìm “@BotFather”, nhắn “/newbot” rồi đặt tên theo lời hướng dẫn.\n\
+        Service::Zalo => tr!(
+            "1. Trong Zalo, tìm “Zalo Bot Manager” rồi chọn “Tạo bot”. Tên bot phải bắt đầu bằng chữ “Bot”.\n\
+             2. Zalo gửi mã của bot vào tin nhắn. Chép mã đó, dán vào đây rồi nhấn Enter. Mã không hiện ra khi dán.\n",
+            "1. In Zalo, search for “Zalo Bot Manager” and choose “Tạo bot” (Create bot). The bot name must start with “Bot”.\n\
+             2. Zalo sends you the bot token in a message. Copy the token, paste it here and press Enter. It is not shown when pasted.\n"
+        )
+        .to_owned(),
+        Service::Telegram => tr!(
+            "1. Trong Telegram, tìm “@BotFather”, nhắn “/newbot” rồi đặt tên theo lời hướng dẫn.\n\
              2. BotFather trả lời kèm mã của bot. Chép mã đó, dán vào đây rồi nhấn Enter. Mã không hiện ra khi dán.\n\
-             Nhiều nhà mạng ở Việt Nam chặn Telegram. Máy này không vào được Telegram thì cũng không gửi được cảnh báo.\n"
-            .to_owned(),
+             Nhiều nhà mạng ở Việt Nam chặn Telegram. Máy này không vào được Telegram thì cũng không gửi được cảnh báo.\n",
+            "1. In Telegram, search for “@BotFather”, send “/newbot” and choose a name as instructed.\n\
+             2. BotFather replies with the bot token. Copy the token, paste it here and press Enter. It is not shown when pasted.\n\
+             Many providers in Vietnam block Telegram. If this computer cannot reach Telegram, it cannot send alerts either.\n"
+        )
+        .to_owned(),
     })?;
-    say("Mã của bot: ")?;
+    say(tr!("Mã của bot: ", "Bot token: "))?;
     let text = read_secret()?;
     say("\n")?;
     if Token::find(&text).is_none() {
-        return Err("Không thấy mã nào trong đoạn vừa dán. Mã gồm một dãy số, dấu hai chấm, rồi nhiều chữ và số.".into());
+        return Err(tr!(
+            "Không thấy mã nào trong đoạn vừa dán. Mã gồm một dãy số, dấu hai chấm, rồi nhiều chữ và số.",
+            "No token found in the pasted text. A token is a series of digits, a colon, then many letters and digits."
+        )
+        .into());
     }
     let mut stream = connect()?;
     ask(&mut stream, &json!({ "pair": { "service": service.code(), "token": text } }))?;
@@ -248,20 +352,35 @@ fn link(service: Service) -> Result<(), String> {
         let text = |name: &str| status[name].as_str().unwrap_or_default().to_owned();
         let heard: Vec<_> = status["heard"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         match status["step"].as_str() {
-            Some("done") => return say(&format!("Đã nối. Mở {service} để xem lời chào mà {} vừa gửi.\n", text("bot"))),
+            Some("done") => {
+                return say(&trf!(
+                    "Đã nối. Mở {service} để xem lời chào mà {} vừa gửi.\n",
+                    "Connected. Open {service} to see the greeting that {} has just sent.\n",
+                    text("bot")
+                ));
+            }
             Some("token") => return Err(format!("{}.", text("problem"))),
-            Some("gone") => return Err("Việc nối bot đã bị dừng ở nơi khác.".into()),
+            Some("gone") => {
+                return Err(tr!("Việc nối bot đã bị dừng ở nơi khác.", "Connecting the bot was stopped from somewhere else.").into());
+            }
             Some("listening") if !listening => {
                 listening = true;
                 let act = match service {
-                    Service::Zalo => "nhắn cho bot một câu bất kỳ",
-                    Service::Telegram => "bấm “Start”. Muốn cả nhóm cùng nhận thì thêm bot vào nhóm",
+                    Service::Zalo => tr!("nhắn cho bot một câu bất kỳ", "send the bot any message"),
+                    Service::Telegram => tr!(
+                        "bấm “Start”. Muốn cả nhóm cùng nhận thì thêm bot vào nhóm",
+                        "press “Start”. To alert a whole group, add the bot to the group"
+                    ),
                 };
                 let bot = text("bot");
-                say(&format!(
-                    "Đã tìm thấy {bot}.\n3. Mở {service} bằng tài khoản sẽ nhận cảnh báo, vào cuộc trò chuyện với {bot} rồi {act}.\n"
+                say(&trf!(
+                    "Đã tìm thấy {bot}.\n3. Mở {service} bằng tài khoản sẽ nhận cảnh báo, vào cuộc trò chuyện với {bot} rồi {act}.\n",
+                    "Found {bot}.\n3. Open {service} with the account that will receive the alerts, go to the chat with {bot} and {act}.\n"
                 ))?;
-                say("4. Khi tên người nhận hiện ra bên dưới, gõ số đứng trước tên rồi nhấn Enter. Ctrl+C để thôi.\n")?;
+                say(tr!(
+                    "4. Khi tên người nhận hiện ra bên dưới, gõ số đứng trước tên rồi nhấn Enter. Ctrl+C để thôi.\n",
+                    "4. When the recipient's name appears below, type the number in front of it and press Enter. Ctrl+C to cancel.\n"
+                ))?;
             }
             _ => {}
         }
@@ -269,9 +388,12 @@ fn link(service: Service) -> Result<(), String> {
             say(&format!("  {}. {name}\n", index + 1))?;
         }
         shown = heard.len();
-        let problem = [("unsent", "Chưa gửi được lời chào"), ("problem", "Chưa nghe được tin nhắn")]
-            .into_iter()
-            .find_map(|(name, what)| status[name].as_str().map(|reason| format!("{what}: {reason}.\n")));
+        let problem = [
+            ("unsent", tr!("Chưa gửi được lời chào", "The greeting was not sent")),
+            ("problem", tr!("Chưa nghe được tin nhắn", "Cannot receive messages")),
+        ]
+        .into_iter()
+        .find_map(|(name, what)| status[name].as_str().map(|reason| format!("{what}: {reason}.\n")));
         if problem != told {
             say(problem.as_deref().unwrap_or_default())?;
             told = problem;
@@ -281,12 +403,12 @@ fn link(service: Service) -> Result<(), String> {
             Ok(line) => match line.trim().parse::<usize>().ok().filter(|number| (1..=shown).contains(number)) {
                 Some(number) => Some(number - 1),
                 None => {
-                    say("Không có số đó trong danh sách.\n")?;
+                    say(tr!("Không có số đó trong danh sách.\n", "That number is not in the list.\n"))?;
                     None
                 }
             },
             Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => return Err("Chưa nối bot.".into()),
+            Err(TryRecvError::Disconnected) => return Err(tr!("Chưa nối bot.", "The bot was not connected.").into()),
         };
         ask(&mut stream, &json!({ "accept": chosen }))?;
     }
@@ -309,7 +431,7 @@ fn typed_lines() -> Receiver<String> {
 fn read_secret() -> Result<String, String> {
     /// Ctrl+C.
     const INTERRUPT: u8 = 3;
-    let broken = |error: io::Error| format!("Không đọc được từ bàn phím: {error}");
+    let broken = |error: io::Error| trf!("Không đọc được từ bàn phím: {error}", "Cannot read from the keyboard: {error}");
     let usual = tcgetattr(io::stdin()).map_err(|error| broken(error.into()))?;
     let mut hidden = usual.clone();
     // Ctrl+C lúc này sẽ kết thúc dòng chứ không giết chương trình, để terminal kịp trở lại như cũ.
@@ -321,7 +443,7 @@ fn read_secret() -> Result<String, String> {
     let _ = tcsetattr(io::stdin(), SetArg::TCSANOW, &usual);
     read.map_err(broken)?;
     if line.contains(&INTERRUPT) {
-        return Err("\nThôi, chưa nối bot.".into());
+        return Err(tr!("\nThôi, chưa nối bot.", "\nCancelled, the bot was not connected.").into());
     }
     Ok(String::from_utf8_lossy(&line).into_owned())
 }

@@ -8,6 +8,7 @@ pub mod resolve;
 pub mod socket;
 
 use crate::model::now_ms;
+use crate::{tr, trf};
 use prober::{Action, ProbeConfig, Prober, Report};
 use socket::IcmpSocket;
 use std::io;
@@ -80,14 +81,20 @@ fn reason(error: &io::Error, target: IpAddr) -> String {
     use io::ErrorKind::{AddrNotAvailable, HostUnreachable, NetworkDown, NetworkUnreachable, PermissionDenied};
     match error.kind() {
         // Mạng chưa có IPv6 thì máy cũng không có địa chỉ nào để gửi đi.
-        NetworkUnreachable | HostUnreachable | NetworkDown | AddrNotAvailable if target.is_ipv6() => {
-            "Máy này không có đường ra IPv6 tới đích. Nhà mạng hoặc router có thể chưa bật IPv6, hoặc đang mất mạng.".into()
+        NetworkUnreachable | HostUnreachable | NetworkDown | AddrNotAvailable if target.is_ipv6() => tr!(
+            "Máy này không có đường ra IPv6 tới đích. Nhà mạng hoặc router có thể chưa bật IPv6, hoặc đang mất mạng.",
+            "This computer has no IPv6 route to the target. Your provider or router may not have IPv6 enabled, or the network is down."
+        )
+        .into(),
+        NetworkUnreachable | HostUnreachable | NetworkDown => tr!(
+            "Máy này không có đường ra mạng tới đích. Kiểm tra dây mạng, Wi-Fi hoặc VPN.",
+            "This computer has no network route to the target. Check the cable, Wi-Fi or VPN."
+        )
+        .into(),
+        PermissionDenied => {
+            tr!("Tường lửa của máy này đang chặn gói ping.", "The firewall on this computer is blocking ping packets.").into()
         }
-        NetworkUnreachable | HostUnreachable | NetworkDown => {
-            "Máy này không có đường ra mạng tới đích. Kiểm tra dây mạng, Wi-Fi hoặc VPN.".into()
-        }
-        PermissionDenied => "Tường lửa của máy này đang chặn gói ping.".into(),
-        _ => format!("Không gửi được gói: {error}"),
+        _ => trf!("Không gửi được gói: {error}", "Cannot send packets: {error}"),
     }
 }
 

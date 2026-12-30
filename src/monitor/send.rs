@@ -9,6 +9,7 @@ use crate::send::queue::{Post, Queue};
 use crate::send::text::{self, Fact};
 use crate::send::{Address, Carrier, Channel, Contact, Failure, Service, Token};
 use crate::store::Store;
+use crate::{tr, trf};
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -164,10 +165,13 @@ impl Desk {
 
 /// Lời gửi tới người nhận khi vừa nối xong.
 fn greeting() -> String {
-    format!("Từ nay {NAME} sẽ gửi cảnh báo vào đây.")
+    trf!("Từ nay {NAME} sẽ gửi cảnh báo vào đây.", "{NAME} will send alerts here from now on.")
 }
 
-const TRIAL: &str = "Đây là tin thử. Khi có cảnh báo, tin sẽ hiện ở đây như thế này.";
+fn trial() -> String {
+    tr!("Đây là tin thử. Khi có cảnh báo, tin sẽ hiện ở đây như thế này.", "This is a test message. Alerts will appear here like this.")
+        .into()
+}
 
 impl Collector {
     /// Gửi đi những gì đã tới lúc, và nhớ những gì còn dở.
@@ -242,7 +246,7 @@ impl Collector {
     pub(super) fn try_channel(&mut self, channel: Channel) {
         if let Some(to) = self.desk.book.address(channel) {
             self.note_delivery(channel, Some(Delivery::Trying));
-            self.post(to, vec![TRIAL.to_owned()], move |to, result| Message::Tried { channel, to, result });
+            self.post(to, vec![trial()], move |to, result| Message::Tried { channel, to, result });
         }
     }
 
@@ -259,7 +263,7 @@ impl Collector {
     fn save_book(&mut self) {
         let saved = self.desk.book.save(&self.desk.path);
         let mut state = lock(&self.state);
-        state.book_error = saved.err().map(|error| format!("Không lưu được các nơi nhận: {error}"));
+        state.book_error = saved.err().map(|error| trf!("Không lưu được các nơi nhận: {error}", "Cannot save the recipients: {error}"));
         self.desk.show(&mut state);
     }
 
@@ -267,7 +271,13 @@ impl Collector {
     pub(super) fn pair(&mut self, service: Service, text: &str) {
         let token = Token::find(text);
         let step = if token.is_some() { Step::Checking } else { Step::Token };
-        let missing = || "không thấy mã nào trong đoạn vừa dán. Mã gồm một dãy số, dấu hai chấm, rồi nhiều chữ và số".to_owned();
+        let missing = || {
+            tr!(
+                "không thấy mã nào trong đoạn vừa dán. Mã gồm một dãy số, dấu hai chấm, rồi nhiều chữ và số",
+                "no token found in the pasted text. A token is a series of digits, a colon, then many letters and digits"
+            )
+            .to_owned()
+        };
         let problem = token.is_none().then(missing);
         // Bỏ bot đang nối dở, nếu có.
         self.desk.pair = token.map(|token| {

@@ -1,5 +1,6 @@
 //! Ghi một tệp mới vào thư mục báo cáo.
 
+use crate::trf;
 use std::fmt::Display;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
@@ -12,16 +13,18 @@ pub fn save<E: Display>(
     ending: &str,
     write: impl FnOnce(&mut File) -> Result<(), E>,
 ) -> Result<PathBuf, String> {
-    fs::create_dir_all(folder).map_err(|error| format!("Không tạo được thư mục {}: {error}", folder.display()))?;
+    fs::create_dir_all(folder)
+        .map_err(|error| trf!("Không tạo được thư mục {}: {error}", "Cannot create the folder {}: {error}", folder.display()))?;
     // Windows không cho dùng những ký tự này trong tên tệp.
     let name = name.replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], "_");
-    let (path, mut file) = create(folder, &name, ending).map_err(|error| format!("Không ghi được vào {}: {error}", folder.display()))?;
+    let (path, mut file) = create(folder, &name, ending)
+        .map_err(|error| trf!("Không ghi được vào {}: {error}", "Cannot write to {}: {error}", folder.display()))?;
     let written = write(&mut file);
     // Windows không cho xoá tệp còn đang mở.
     drop(file);
     written.map_err(|error| {
         let _ = fs::remove_file(&path);
-        format!("Không ghi được {}: {error}", path.display())
+        trf!("Không ghi được {}: {error}", "Cannot write {}: {error}", path.display())
     })?;
     Ok(path)
 }

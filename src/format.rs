@@ -1,6 +1,7 @@
-//! Viết số và thời gian theo cách quen thuộc ở Việt Nam.
+//! Viết số và thời gian theo cách quen thuộc của người đọc: ở Việt Nam, hoặc trong tiếng Anh.
 
 use crate::model::Millis;
+use crate::{tr, trf};
 use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveTime, TimeDelta, TimeZone};
 
 pub const SECOND: Millis = 1000;
@@ -8,9 +9,19 @@ pub const MINUTE: Millis = 60 * SECOND;
 pub const HOUR: Millis = 60 * MINUTE;
 pub const DAY: Millis = 24 * HOUR;
 
-/// Độ trễ tính bằng mili giây, ví dụ `6,1`.
+/// Độ trễ tính bằng mili giây, ví dụ `6,1`, tiếng Anh là `6.1`.
 pub fn ms(us: u32) -> String {
-    format!("{:.1}", f64::from(us) / 1000.0).replace('.', ",")
+    decimal(format!("{:.1}", f64::from(us) / 1000.0))
+}
+
+/// Đổi dấu thập phân của một số do Rust viết ra.
+fn decimal(number: String) -> String {
+    tr!(number.replace('.', ","), number)
+}
+
+/// Số giây của một nhịp đo, ví dụ `2,5`.
+pub fn seconds(ms: u32) -> String {
+    decimal(format!("{}", f64::from(ms) / 1000.0))
 }
 
 /// Như [`ms`], `–` là không có số đo.
@@ -18,11 +29,11 @@ pub fn ms_or_dash(us: Option<u32>) -> String {
     us.map_or("–".to_owned(), ms)
 }
 
-/// Số đếm, nhóm ba chữ số cho dễ đọc: `1.439`.
+/// Số đếm, nhóm ba chữ số cho dễ đọc: `1.439`, tiếng Anh là `1,439`.
 pub fn count(number: u32) -> String {
     let digits = number.to_string();
     let groups: Vec<&str> = digits.as_bytes().rchunks(3).rev().map(|group| std::str::from_utf8(group).unwrap_or_default()).collect();
-    groups.join(".")
+    groups.join(tr!(".", ","))
 }
 
 /// `loss` từ 0 tới 1. Có mất dù ít cũng không bao giờ viết thành `0%`, và ngược lại với `100%`.
@@ -31,10 +42,10 @@ pub fn percent(loss: f32) -> String {
     if percent <= 0.0 {
         "0%".into()
     } else if percent < 0.1 {
-        "<0,1%".into()
+        tr!("<0,1%", "<0.1%").into()
     } else if percent < 10.0 {
-        let text = format!("{percent:.1}").replace('.', ",");
-        format!("{}%", text.strip_suffix(",0").unwrap_or(&text))
+        let text = format!("{percent:.1}");
+        decimal(format!("{}%", text.strip_suffix(".0").unwrap_or(&text)))
     } else {
         format!("{}%", percent.round().min(if loss < 1.0 { 99.0 } else { 100.0 }))
     }
@@ -59,11 +70,11 @@ pub fn moment(at: Millis, now: Millis) -> String {
     let pattern = if day == today {
         "%H:%M:%S"
     } else if day.succ_opt() == Some(today) {
-        "hôm qua %H:%M"
+        tr!("hôm qua %H:%M", "yesterday %H:%M")
     } else if day.year() == today.year() {
-        "%-d/%-m %H:%M"
+        tr!("%-d/%-m %H:%M", "%-d %b %H:%M")
     } else {
-        "%-d/%-m/%Y %H:%M"
+        tr!("%-d/%-m/%Y %H:%M", "%-d %b %Y %H:%M")
     };
     at.format(pattern).to_string()
 }
@@ -80,12 +91,12 @@ pub(crate) fn midnight(date: NaiveDate) -> Millis {
 
 /// Giờ đủ tới giây; kèm ngày khi chỗ viết trải qua nhiều ngày.
 pub fn clock(at: Millis, with_day: bool) -> String {
-    local(at).format(if with_day { "%-d/%-m %H:%M:%S" } else { "%H:%M:%S" }).to_string()
+    local(at).format(if with_day { tr!("%-d/%-m %H:%M:%S", "%-d %b %H:%M:%S") } else { "%H:%M:%S" }).to_string()
 }
 
-/// Đầy đủ ngày giờ, cũng là dạng để gõ vào: `26/12/2026 08:00`.
+/// Đầy đủ ngày giờ, cũng là dạng để gõ vào: `26/12/2026 08:00`, tiếng Anh là `26 Dec 2026 08:00`.
 pub fn exact(at: Millis) -> String {
-    local(at).format("%-d/%-m/%Y %H:%M").to_string()
+    local(at).format(tr!("%-d/%-m/%Y %H:%M", "%-d %b %Y %H:%M")).to_string()
 }
 
 /// Đang đọc đầu nào của một khoảng. Chỉ gõ ngày thì khoảng bắt đầu từ 0 giờ, hoặc kết thúc lúc 24 giờ ngày đó.
@@ -95,12 +106,13 @@ pub enum Edge {
     End,
 }
 
-/// Hiểu những cách viết quen tay: `26/12/2026 08:00`, `26/12 8h30`, `26/12`, `8h`.
+/// Hiểu những cách viết quen tay: `26/12/2026 08:00`, `26/12 8h30`, `26/12`, `8h`, và `26 Dec 2026 08:00`. Đang dùng tiếng
+/// nào cũng hiểu mọi cách.
 pub fn parse_moment(text: &str, now: Millis, edge: Edge) -> Option<Millis> {
     let today = local(now).date_naive();
     let (mut date, mut seconds) = (None, None);
-    for word in text.split_whitespace() {
-        match (parse_time(word), parse_date(word, today)) {
+    for word in words(text) {
+        match (parse_time(&word), parse_date(&word, today)) {
             (Some(found), _) if seconds.is_none() => seconds = Some(found),
             (None, Some(found)) if date.is_none() => date = Some(found),
             _ => return None,
@@ -114,6 +126,29 @@ pub fn parse_moment(text: &str, now: Millis, edge: Edge) -> Option<Millis> {
     };
     let at = date.unwrap_or(today).and_time(NaiveTime::MIN).checked_add_signed(TimeDelta::seconds(seconds))?;
     Some(Local.from_local_datetime(&at).earliest()?.timestamp_millis())
+}
+
+/// Tách các từ, và gom ngày viết bằng tên tháng tiếng Anh thành một từ: `26 Dec 2026` thành `26/12/2026`.
+fn words(text: &str) -> Vec<String> {
+    const MONTHS: [&str; 12] =
+        ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+    let mut words: Vec<String> = text.split([' ', ',', '\t']).filter(|word| !word.is_empty()).map(str::to_owned).collect();
+    let month = |word: &String| {
+        let name = word.trim_end_matches('.').to_lowercase();
+        MONTHS.iter().position(|month| name.len() >= 3 && month.starts_with(&name))
+    };
+    let Some((at, month)) = words.iter().enumerate().find_map(|(at, word)| Some((at, month(word)? + 1))) else { return words };
+    let is_number = |word: Option<&String>| word.is_some_and(|word| word.parse::<u16>().is_ok());
+    // Người Anh viết ngày trước tháng, người Mỹ viết tháng trước.
+    let day = if at > 0 && is_number(words.get(at - 1)) { at - 1 } else { at + 1 };
+    if !is_number(words.get(day)) {
+        return words;
+    }
+    let year = day.max(at) + 1;
+    let has_year = is_number(words.get(year));
+    let date = if has_year { format!("{}/{month}/{}", words[day], words[year]) } else { format!("{}/{month}", words[day]) };
+    words.splice(day.min(at)..year + usize::from(has_year), [date]);
+    words
 }
 
 /// Số giây kể từ nửa đêm. `24:00` là cuối ngày.
@@ -146,17 +181,18 @@ fn parse_date(word: &str, today: NaiveDate) -> Option<NaiveDate> {
     }
 }
 
-/// Ví dụ `45 giây`, `12 phút`, `3 giờ 5 phút`, `4 ngày 2 giờ`.
+/// Ví dụ `45 giây`, `12 phút`, `3 giờ 5 phút`, `4 ngày 2 giờ`. Tiếng Anh thì viết tắt: `45 s`, `12 min`, `3 h 5 min`, `4 d 2 h`.
 pub fn duration(length: Millis) -> String {
     let (seconds, minutes, hours, days) = (length / SECOND, length / MINUTE, length / HOUR, length / DAY);
+    let [day, hour, minute, second] = tr!(["ngày", "giờ", "phút", "giây"], ["d", "h", "min", "s"]);
     let (large, small) = if days > 0 {
-        ((days, "ngày"), (hours % 24, "giờ"))
+        ((days, day), (hours % 24, hour))
     } else if hours > 0 {
-        ((hours, "giờ"), (minutes % 60, "phút"))
+        ((hours, hour), (minutes % 60, minute))
     } else if minutes > 0 {
-        ((minutes, "phút"), (0, ""))
+        ((minutes, minute), (0, ""))
     } else {
-        ((seconds, "giây"), (0, ""))
+        ((seconds, second), (0, ""))
     };
     let text = format!("{} {}", large.0, large.1);
     if small.0 > 0 { format!("{text} {} {}", small.0, small.1) } else { text }
@@ -165,7 +201,11 @@ pub fn duration(length: Millis) -> String {
 /// Như [`duration`], nhưng dưới một giờ thì có cả giây: `5 phút 12 giây`.
 pub fn exact_duration(length: Millis) -> String {
     let (minutes, seconds) = (length / MINUTE, length % MINUTE / SECOND);
-    if (1..60).contains(&minutes) && seconds > 0 { format!("{minutes} phút {seconds} giây") } else { duration(length) }
+    if (1..60).contains(&minutes) && seconds > 0 {
+        trf!("{minutes} phút {seconds} giây", "{minutes} min {seconds} s")
+    } else {
+        duration(length)
+    }
 }
 
 /// Các mốc tròn giờ trên trục thời gian, nhiều nhất `most` mốc.
@@ -179,7 +219,7 @@ pub fn time_ticks(from: Millis, to: Millis, most: usize) -> Vec<(Millis, String)
     let ticks = (first..).map(|index| index * step - offset).take_while(|at| *at < to);
     let label = |at: Millis| {
         let midnight = (at + offset) % DAY == 0;
-        local(at).format(if midnight { "%-d/%-m" } else { "%H:%M" }).to_string()
+        local(at).format(if midnight { tr!("%-d/%-m", "%-d %b") } else { "%H:%M" }).to_string()
     };
     ticks.map(|at| (at, label(at))).collect()
 }
@@ -194,7 +234,7 @@ fn day_ticks(from: Millis, to: Millis, most: usize) -> Vec<(Millis, String)> {
         None => date.day() == 1 && date.month0().is_multiple_of(months),
     };
     let nights = local(from).date_naive().iter_days().skip(1).map(|date| (midnight(date), date)).take_while(|(at, _)| *at < to);
-    nights.filter(|(_, date)| wanted(date)).map(|(at, date)| (at, date.format("%-d/%-m").to_string())).collect()
+    nights.filter(|(_, date)| wanted(date)).map(|(at, date)| (at, date.format(tr!("%-d/%-m", "%-d %b")).to_string())).collect()
 }
 
 /// Thang đo bắt đầu từ 0, chia vạch theo số tròn.
@@ -216,7 +256,7 @@ impl Scale {
     /// Giá trị và chữ của từng vạch, kể cả vạch 0.
     pub fn ticks(&self) -> impl Iterator<Item = (f32, String)> {
         let Self { top, step } = *self;
-        let label = |value: f32| if value.fract() == 0.0 { format!("{value}") } else { format!("{value:.1}").replace('.', ",") };
+        let label = |value: f32| if value.fract() == 0.0 { format!("{value}") } else { decimal(format!("{value:.1}")) };
         (0..=(top / step).round() as u32).map(move |index| (index as f32 * step, label(index as f32 * step)))
     }
 
@@ -238,6 +278,7 @@ impl Scale {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::{Lang, with_lang};
 
     fn at(year: i32, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> Millis {
         Local.with_ymd_and_hms(year, month, day, hour, minute, second).unwrap().timestamp_millis()
@@ -299,7 +340,7 @@ mod tests {
     #[test]
     fn typed_moments() {
         let now = at(2026, 12, 26, 15, 0, 0);
-        let read = |text| parse_moment(text, now, Edge::Start);
+        let read = |text: &str| parse_moment(text, now, Edge::Start);
         for text in ["25/12/2026 08:30", "25/12/2026 8h30", "25/12 08:30", " 08:30  25/12 ", "2026-12-25 08:30", "25-12-26 08:30:00"] {
             assert_eq!(read(text), Some(at(2026, 12, 25, 8, 30, 0)), "{text}");
         }
@@ -345,5 +386,43 @@ mod tests {
         assert_eq!(written(300.0, 50.0), ["0", "10", "20", "30 ms"]);
         assert_eq!(written(60.0, 50.0), ["0", "30 ms"]);
         assert_eq!(Scale::covering(75.0).labels(100.0, 30.0), [(0.0, "0".into()), (40.0, "40".into()), (80.0, "80 ms".into())]);
+    }
+
+    #[test]
+    fn english_has_its_own_way_of_writing() {
+        with_lang(Lang::En, || {
+            assert_eq!(
+                (ms(6_120), count(1_234_567), percent(0.0004), percent(0.0326)),
+                ("6.1".into(), "1,234,567".into(), "<0.1%".into(), "3.3%".into())
+            );
+            assert_eq!((percent(0.05), seconds(2500), seconds(5000)), ("5%".into(), "2.5".into(), "5".into()));
+            let now = at(2026, 12, 26, 15, 0, 0);
+            assert_eq!(moment(at(2026, 12, 25, 23, 59, 0), now), "yesterday 23:59");
+            assert_eq!(moment(at(2026, 12, 3, 9, 5, 0), now), "3 Dec 09:05");
+            assert_eq!(moment(at(2025, 12, 26, 9, 5, 0), now), "26 Dec 2025 09:05");
+            assert_eq!(clock(now, true), "26 Dec 15:00:00");
+            assert_eq!([45 * SECOND, 3 * HOUR + 5 * MINUTE, 4 * DAY + 2 * HOUR].map(duration), ["45 s", "3 h 5 min", "4 d 2 h"]);
+            assert_eq!(exact_duration(5 * MINUTE + 12 * SECOND), "5 min 12 s");
+            assert_eq!(time_ticks(at(2026, 12, 26, 23, 0, 1), at(2026, 12, 27, 0, 30, 0), 1)[0].1, "27 Dec");
+        });
+    }
+
+    /// Chữ hiện sẵn trong ô nhập phải đọc lại được, và ai quen viết kiểu nào thì cứ viết kiểu ấy.
+    #[test]
+    fn dates_with_month_names_are_understood() {
+        let now = at(2026, 12, 26, 15, 0, 0);
+        let read = |text: &str| parse_moment(text, now, Edge::Start);
+        for lang in Lang::ALL {
+            for moment in [at(2026, 12, 26, 8, 0, 0), at(2025, 5, 1, 23, 59, 0)] {
+                assert_eq!(with_lang(lang, || read(&exact(moment))), Some(moment));
+            }
+        }
+        let wanted = Some(at(2026, 12, 3, 8, 30, 0));
+        for text in ["3 Dec 2026 08:30", "Dec 3, 2026 8:30", "3 december 8:30", "8:30 3 dec.", "3/12 8h30"] {
+            assert_eq!(read(text), wanted, "{text}");
+        }
+        for wrong in ["Dec", "Dec 2026", "32 Dec", "3 Dex 2026", "3 Dec 4 Dec"] {
+            assert_eq!(read(wrong), None, "{wrong}");
+        }
     }
 }

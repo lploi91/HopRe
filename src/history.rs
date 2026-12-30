@@ -7,6 +7,7 @@ use crate::route::Route;
 use crate::route::diff::{Row, align};
 use crate::stats::{HopStats, MINUTE, Minute, Series, Tally};
 use crate::store::{End, RouteRow, Store};
+use crate::{tr, trf};
 use anyhow::Result;
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
@@ -67,28 +68,35 @@ pub fn compare(store: &Store, target: i64, pick: Pick) -> Result<Option<Comparis
 pub fn effect(comparison: &Comparison) -> Option<String> {
     let (before, after) = (arrival(&comparison.a)?, arrival(&comparison.b)?);
     let latency = match (before.0, after.0) {
-        (None, None) => return Some("Đích không trả lời ở cả hai đường.".into()),
-        (Some(_), None) => return Some("Đích không còn trả lời.".into()),
-        (None, Some(now)) => format!("Đích trả lời lại, độ trễ {} ms.", format::ms(now)),
+        (None, None) => return Some(tr!("Đích không trả lời ở cả hai đường.", "The target answers on neither route.").into()),
+        (Some(_), None) => return Some(tr!("Đích không còn trả lời.", "The target no longer answers.").into()),
+        (None, Some(now)) => trf!("Đích trả lời lại, độ trễ {} ms.", "The target answers again, latency {} ms.", format::ms(now)),
         (Some(old), Some(new)) => {
             let (from, to, gap) = (format::ms(old), format::ms(new), format::ms(old.abs_diff(new)));
             // Chênh lệch nhỏ cỡ này thì hai lần đo trên cùng một đường cũng có.
             if old.abs_diff(new) < (old / 33).max(500) {
-                format!("Độ trễ tới đích gần như không đổi ({to} ms).")
+                trf!("Độ trễ tới đích gần như không đổi ({to} ms).", "Latency to the target is about the same ({to} ms).")
             } else if new > old {
-                format!("Tới đích chậm hơn {gap} ms (từ {from} lên {to} ms).")
+                trf!("Tới đích chậm hơn {gap} ms (từ {from} lên {to} ms).", "The target is {gap} ms slower (from {from} up to {to} ms).")
             } else {
-                format!("Tới đích nhanh hơn {gap} ms (từ {from} xuống {to} ms).")
+                trf!(
+                    "Tới đích nhanh hơn {gap} ms (từ {from} xuống {to} ms).",
+                    "The target is {gap} ms faster (from {from} down to {to} ms)."
+                )
             }
         }
     };
     let (from, to) = (format::percent(before.1), format::percent(after.1));
     let loss = if from == to {
-        if after.1 == 0.0 { "Không mất gói.".into() } else { format!("Mất gói vẫn là {to}.") }
+        if after.1 == 0.0 {
+            tr!("Không mất gói.", "No packet loss.").into()
+        } else {
+            trf!("Mất gói vẫn là {to}.", "Packet loss is still {to}.")
+        }
     } else if after.1 > before.1 {
-        format!("Mất gói tăng từ {from} lên {to}.")
+        trf!("Mất gói tăng từ {from} lên {to}.", "Packet loss rose from {from} to {to}.")
     } else {
-        format!("Mất gói giảm từ {from} xuống {to}.")
+        trf!("Mất gói giảm từ {from} xuống {to}.", "Packet loss fell from {from} to {to}.")
     };
     Some(format!("{latency} {loss}"))
 }

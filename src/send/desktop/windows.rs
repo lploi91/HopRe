@@ -3,6 +3,7 @@
 //! Biểu tượng thuộc về một cửa sổ ẩn, và cửa sổ thuộc về luồng đã tạo ra nó, nên mọi việc ở đây làm trên một luồng riêng.
 
 use super::super::text::cut;
+use crate::tr;
 use std::ptr::{null, null_mut};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Mutex, PoisonError};
@@ -60,7 +61,7 @@ impl Desktop {
         if shown.recv_timeout(Duration::from_secs(10)).unwrap_or(false) {
             Ok(())
         } else {
-            Err("Windows không hiện được thông báo".into())
+            Err(tr!("Windows không hiện được thông báo", "Windows cannot show the notification").into())
         }
     }
 }

@@ -6,8 +6,10 @@ pub mod table;
 
 use crate::alert::{EventRow, Rules, Topic};
 use crate::format::{self, HOUR, SECOND};
+use crate::lang::{Lang, lang};
 use crate::model::Millis;
 use crate::store::{RouteRow, TargetRow};
+use crate::{tr, trf};
 use chrono::{Datelike, Months};
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -39,7 +41,15 @@ pub enum Unit {
 }
 
 impl Unit {
-    pub const ALL: [(Self, &str); 3] = [(Self::Hour, "Giờ"), (Self::Day, "Ngày"), (Self::Month, "Tháng")];
+    pub const ALL: [Self; 3] = [Self::Hour, Self::Day, Self::Month];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hour => tr!("Giờ", "Hour"),
+            Self::Day => tr!("Ngày", "Day"),
+            Self::Month => tr!("Tháng", "Month"),
+        }
+    }
 
     /// Giờ, ngày hoặc tháng có chứa `at`, theo đồng hồ của máy này.
     pub fn around(self, at: Millis) -> Range<Millis> {
@@ -65,17 +75,20 @@ impl Unit {
 
     /// Khoảng này đúng bằng một giờ, một ngày hay một tháng nào không.
     fn of(range: &Range<Millis>) -> Option<Self> {
-        Self::ALL.into_iter().map(|(unit, _)| unit).find(|unit| unit.around(range.start) == *range)
+        Self::ALL.into_iter().find(|unit| unit.around(range.start) == *range)
     }
 }
 
-/// Ví dụ `Tháng 12/2026`, `Thứ Bảy 26/12/2026`, `10:00 – 11:00, thứ Bảy 26/12/2026`. Khoảng lẻ thì ghi rõ hai đầu.
+/// Ví dụ, bằng tiếng Việt: `Tháng 12/2026`, `Thứ Bảy 26/12/2026`, `10:00 – 11:00, thứ Bảy 26/12/2026`. Khoảng lẻ thì ghi rõ hai đầu.
 pub fn title(range: &Range<Millis>) -> String {
     let (start, end) = (format::local(range.start), format::local(range.end));
     let weekday = ["Hai", "Ba", "Tư", "Năm", "Sáu", "Bảy"].get(start.weekday().num_days_from_monday() as usize);
-    let day = format!("{} {}", weekday.map_or("chủ nhật".into(), |name| format!("thứ {name}")), start.format("%-d/%-m/%Y"));
+    let day = match lang() {
+        Lang::Vi => format!("{} {}", weekday.map_or("chủ nhật".into(), |name| format!("thứ {name}")), start.format("%-d/%-m/%Y")),
+        Lang::En => start.format("%A %-d %b %Y").to_string(),
+    };
     match Unit::of(range) {
-        Some(Unit::Month) => start.format("Tháng %-m/%Y").to_string(),
+        Some(Unit::Month) => start.format(tr!("Tháng %-m/%Y", "%B %Y")).to_string(),
         Some(Unit::Day) => format::capitalized(&day),
         _ if Unit::Day.around(range.start).end >= range.end => {
             // Hết ngày thì viết 24:00, chứ 00:00 trông như đầu ngày.
@@ -95,7 +108,7 @@ pub fn file_name(range: &Range<Millis>) -> String {
         Some(Unit::Hour) => "%Y-%m-%d %Hh",
         None => {
             let end = end.format(if start.date_naive() == end.date_naive() { "%Hh%M" } else { "%Y-%m-%d %Hh%M" });
-            return format!("{} đến {end}", start.format("%Y-%m-%d %Hh%M"));
+            return trf!("{} đến {end}", "{} to {end}", start.format("%Y-%m-%d %Hh%M"));
         }
     };
     start.format(pattern).to_string()

@@ -2,13 +2,14 @@
 //! Bộ kiểm thử tự báo hỏng nếu có chữ nào phông không vẽ được.
 
 use egui::accesskit::{Role, Toggled};
-use egui::{Color32, Context, FullOutput, Key, Modifiers, Rect, TexturesDelta, Theme, Vec2, vec2};
+use egui::{Color32, Context, FullOutput, Key, Modifiers, Rect, Shape, TexturesDelta, Theme, Vec2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, LazyRenderer, TestRenderer};
 use hopre::alert::watch::Watch;
 use hopre::alert::{Limit, Log, News, Rules, Topic};
 use hopre::format;
 use hopre::history::History;
+use hopre::lang::{Lang, with_lang};
 use hopre::model::{HopResult, Millis, Port, ReplyKind, Round, now_ms};
 use hopre::monitor::{Monitor, Network};
 use hopre::net::{Control, port::Outcome, prober::Report};
@@ -1230,6 +1231,190 @@ fn exported_picture_is_saved() {
         let found = pixels.iter().filter(|pixel| pixel.iter().zip(color).all(|(a, b)| a.abs_diff(b) <= 3)).count();
         assert!(found > 100, "hình thiếu màu của {what}: {found} điểm");
     }
+}
+
+/// Đi qua mọi trang và mọi hộp thoại bằng tiếng Anh, tới đâu thì gọi `visit` với tên của chỗ đó.
+fn english_tour(visit: &mut dyn FnMut(&mut Window, &str)) {
+    let mut window = open(Theme::Light, [1280.0, 860.0], sample);
+    window.wait_for("The target is ");
+    window.wait_for("core1.nhamang-b.vn");
+    visit(&mut window, "chinh");
+    window.harness.hover_at(window.harness.get_by_label_contains("Graph of hop 7").rect().center() + Vec2::new(200.0, 0.0));
+    visit(&mut window, "re-do-thi");
+    window.harness.hover_at(window.harness.get_by_label_contains("Hop 7, ").rect().center());
+    window.harness.run_steps(8);
+    visit(&mut window, "re-hop");
+    window.click("6 hours");
+    window.wait_for("Hop 3, ");
+    window.harness.get_by_label_contains("Hop 3, ").click();
+    window.wait_for("Graph of hop 3");
+    window.click("Showing hop 3");
+    visit(&mut window, "doi-hop");
+    window.harness.key_press(Key::Escape);
+    window.click("Compare two moments");
+    window.wait_for("Point A");
+    std::thread::sleep(Duration::from_millis(300));
+    visit(&mut window, "hai-thoi-diem");
+    window.click("Custom");
+    paste(&mut window, "From time", "last week");
+    window.click("View this period");
+    window.assert_shown("“last week” was not understood");
+    visit(&mut window, "loi-khoang");
+    window.harness.key_press(Key::Escape);
+    window.harness.run_steps(2);
+    window.click("Remove");
+    visit(&mut window, "xoa");
+    window.click("Keep");
+    window.click("Export report");
+    window.wait("hình xem trước", |h| h.query_by_label("Save image").is_some_and(|button| !button.accesskit_node().is_disabled()));
+    visit(&mut window, "xuat");
+    window.click("Save image");
+    window.wait_for("Saved bao-dien-tu.vn");
+    visit(&mut window, "da-luu");
+    window.click("Close");
+    window.click("Compare graphs");
+    std::thread::sleep(Duration::from_millis(300));
+    visit(&mut window, "so-sanh-3");
+    window.click("5 graphs");
+    std::thread::sleep(Duration::from_millis(300));
+    visit(&mut window, "so-sanh");
+    window.click("Overview");
+    visit(&mut window, "tong-quan");
+    window.click("More actions for 192.0.2.8");
+    visit(&mut window, "tong-quan-them");
+    window.harness.key_press(Key::Escape);
+    window.click("Two-row mode");
+    visit(&mut window, "tong-quan-2-dong");
+    window.click("Exit two-row mode");
+    window.click("Alerts");
+    window.click("Add a port for 192.0.2.8");
+    window.harness.event(egui::Event::Text("70000".into()));
+    window.harness.run_steps(2);
+    window.click("Watch this port");
+    visit(&mut window, "canh-bao-cong");
+    window.harness.key_press(Key::Escape);
+    window.harness.run_steps(2);
+    window.click("Connect Zalo");
+    paste(&mut window, "Bot token", SECRET);
+    window.click("Next");
+    window.wait_for("Send to Trực mạng");
+    visit(&mut window, "noi-bot");
+    window.click("Send to Trực mạng");
+    window.wait_for("Connected.");
+    window.click("Done");
+    window.click("Disconnect Zalo");
+    visit(&mut window, "ngat-bot");
+    window.click("Keep");
+    window.harness.hover_at(window.harness.get_by_label("Log").rect().center());
+    visit(&mut window, "canh-bao");
+
+    let mut window = open(Theme::Dark, [900.0, 600.0], sample);
+    window.wait_for("The target is ");
+    visit(&mut window, "nho-chinh");
+    window.click("Compare graphs");
+    visit(&mut window, "nho-so-sanh");
+    window.click("Overview");
+    visit(&mut window, "nho-tong-quan");
+    window.click("Alerts");
+    visit(&mut window, "nho-canh-bao");
+    window.click("Connect Telegram");
+    visit(&mut window, "nho-noi-bot");
+    let mut window = open(Theme::Light, [900.0, 600.0], |_, _| ());
+    visit(&mut window, "nho-trong");
+}
+
+/// Mọi chữ đang được vẽ, và mọi lời dành cho trình đọc màn hình.
+fn everything_written(window: &Window) -> Vec<String> {
+    fn drawn(shape: &Shape, told: &mut Vec<String>) {
+        match shape {
+            Shape::Text(text) => told.push(text.galley.text().to_owned()),
+            Shape::Vec(shapes) => shapes.iter().for_each(|shape| drawn(shape, told)),
+            _ => {}
+        }
+    }
+    let mut told = Vec::new();
+    window.harness.output().shapes.iter().for_each(|shape| drawn(&shape.shape, &mut told));
+    for node in window.harness.root().children_recursive() {
+        let node = node.accesskit_node();
+        told.extend(node.label().into_iter().chain(node.value()));
+    }
+    told
+}
+
+#[test]
+fn nothing_is_left_untranslated() {
+    /// Tên của người và bot trong dữ liệu mẫu, thư mục của test, tên tiếng Việt trên nút đổi tiếng, và nút trong Zalo.
+    const NAMES: [&str; 6] = ["Lan Trần", "Trực mạng", "Ảnh", "Tiếng Việt", "Tạo bot", "–"];
+    /// Những từ tiếng Việt không có dấu mà chương trình có dùng.
+    const BARE: [&str; 8] = ["Nay", "TB", "Cao", "Xong", "sau", "Hai", "Ba", "THẤP"];
+    with_lang(Lang::En, || {
+        let mut pages = 0;
+        english_tour(&mut |window, page| {
+            window.harness.run_steps(3);
+            let told = everything_written(window);
+            assert!(told.len() > 10, "{page}: phải đọc được chữ trên cửa sổ");
+            for text in told {
+                let rest = NAMES.iter().fold(text.clone(), |text, name| text.replace(name, ""));
+                assert!(!rest.chars().any(|letter| letter.is_alphabetic() && !letter.is_ascii()), "{page}: còn sót “{text}”");
+                assert!(!rest.split(|letter: char| !letter.is_alphanumeric()).any(|word| BARE.contains(&word)), "{page}: còn sót “{text}”");
+            }
+            pages += 1;
+        });
+        assert!(pages > 20);
+    });
+}
+
+/// Đổi được ngay, và lần mở sau vẫn nhớ.
+#[test]
+fn language_is_switched_at_once_and_remembered() {
+    with_lang(Lang::Vi, || {
+        let mut window = sample_window();
+        window.assert_shown("Tổng quan");
+        window.click("English");
+        window.assert_shown("Overview");
+        assert_eq!(window.count("Tổng quan"), 0);
+        assert_eq!(Lang::saved(window.dir.path()), Some(Lang::En));
+        window.click("Tiếng Việt");
+        window.assert_shown("Tổng quan");
+        assert_eq!(Lang::saved(window.dir.path()), Some(Lang::Vi));
+    });
+}
+
+/// Cửa sổ tiếng Việt vẫn xuất được báo cáo tiếng Anh.
+#[test]
+fn report_can_be_in_another_language() {
+    let mut window = studio_window(Theme::Light);
+    window.wait_for("Hop 7, 192.0.2.80");
+    window.click("Xuất báo cáo");
+    window.wait_for("Xem trước: ");
+    window.click("Báo cáo bằng English");
+    window.wait_for("hop 7, target");
+    window.assert_shown("Chọn khoảng để xuất");
+    window.click("Lưu HTML");
+    window.wait_for(".html");
+    let folder = window.dir.path().join("Ảnh");
+    let page =
+        folder.read_dir().unwrap().map(|file| file.unwrap().path()).find(|path| path.extension().is_some_and(|ending| ending == "html"));
+    let page = std::fs::read_to_string(page.unwrap()).unwrap();
+    assert!(page.contains("<html lang=\"en\">") && page.contains("Report for bao-dien-tu.vn"));
+    assert!(!page.chars().any(|letter| letter.is_alphabetic() && !letter.is_ascii()), "{page}");
+}
+
+/// Ảnh của mọi trang bằng tiếng Anh: `PICTURES=thư_mục cargo test --test ui english_pictures -- --ignored`.
+#[test]
+#[ignore = "dựng ảnh màn hình để xem bằng mắt"]
+fn english_pictures() {
+    let folder = PathBuf::from(std::env::var("PICTURES").expect("đặt PICTURES là thư mục để ghi ảnh"));
+    with_lang(Lang::En, || {
+        english_tour(&mut |window, page| {
+            window.harness.run_steps(3);
+            window.harness.render().unwrap().save(folder.join(format!("en-{page}.png"))).unwrap();
+            if page == "da-luu" {
+                let saved = window.dir.path().join("Ảnh").read_dir().unwrap().next().unwrap().unwrap().path();
+                std::fs::copy(saved, folder.join("en-hinh-xuat.png")).unwrap();
+            }
+        });
+    });
 }
 
 /// Không kiểm tra gì, chỉ dựng ảnh để xem bằng mắt: `PICTURES=thư_mục cargo test --test ui pictures -- --ignored`.

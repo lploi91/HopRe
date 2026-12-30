@@ -7,6 +7,7 @@ use crate::health::outlet_standing as standing;
 use crate::model::Millis;
 use crate::monitor::{Delivery, Monitor, Outlet, State};
 use crate::send::{Channel, Service};
+use crate::{tr, trf};
 use egui::{Align, Id, Label, Layout, Modal, Response, RichText, Role, Sense, Ui, UiBuilder, WidgetInfo, vec2};
 
 #[derive(Default)]
@@ -25,8 +26,11 @@ enum Dialog {
 impl Outlets {
     pub fn show(&mut self, ui: &mut Ui, monitor: &Monitor, state: &State, now: Millis) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Báo tới").font(bold(BODY)));
-            let note = "Chỉ gửi được trong lúc chương trình đang mở, thu nhỏ cũng được";
+            ui.label(RichText::new(tr!("Báo tới", "Alert through")).font(bold(BODY)));
+            let note = tr!(
+                "Chỉ gửi được trong lúc chương trình đang mở, thu nhỏ cũng được",
+                "Alerts are only sent while the program is open; minimized is fine"
+            );
             ui.add(Label::new(RichText::new(note).small().weak()).truncate());
         });
         if let Some(error) = &state.book_error {
@@ -79,8 +83,8 @@ impl Outlets {
         let mut on = wanted.unwrap_or(is_on);
         let response = outlined(ui, |ui| ui.checkbox(&mut on, name(channel)));
         let label = match channel {
-            Channel::Desktop => "Hiện thông báo trên màn hình này".to_owned(),
-            Channel::Bot(service) => format!("Gửi cảnh báo qua {service}"),
+            Channel::Desktop => tr!("Hiện thông báo trên màn hình này", "Show notifications on this screen").to_owned(),
+            Channel::Bot(service) => trf!("Gửi cảnh báo qua {service}", "Send alerts through {service}"),
         };
         response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, label.as_str()));
         if response.on_hover_text(label.as_str()).changed() {
@@ -98,24 +102,24 @@ impl Outlets {
         };
         if let Channel::Bot(service) = channel {
             if outlet.link.is_none() {
-                if button(ui, "Nối bot", format!("Nối {service}")).clicked() {
+                if button(ui, tr!("Nối bot", "Connect bot"), trf!("Nối {service}", "Connect {service}")).clicked() {
                     self.dialog = Some(Dialog::Connect(Connect::open(service)));
                 }
                 return;
             }
-            if button(ui, "Ngắt", format!("Ngắt {service}")).clicked() {
+            if button(ui, tr!("Ngắt", "Disconnect"), trf!("Ngắt {service}", "Disconnect {service}")).clicked() {
                 self.dialog = Some(Dialog::Unlink(service));
             }
             let is_broken = matches!(outlet.latest, Some(Delivery::Failed { is_final: true, .. }));
-            if is_broken && button(ui, "Nối lại", format!("Nối lại {service}")).clicked() {
+            if is_broken && button(ui, tr!("Nối lại", "Reconnect"), trf!("Nối lại {service}", "Reconnect {service}")).clicked() {
                 self.dialog = Some(Dialog::Connect(Connect::open(service)));
             }
         }
         let label = match channel {
-            Channel::Desktop => "Hiện thử một thông báo".to_owned(),
-            Channel::Bot(service) => format!("Gửi thử qua {service}"),
+            Channel::Desktop => tr!("Hiện thử một thông báo", "Show a test notification").to_owned(),
+            Channel::Bot(service) => trf!("Gửi thử qua {service}", "Send a test through {service}"),
         };
-        if button(ui, "Gửi thử", label).clicked() {
+        if button(ui, tr!("Gửi thử", "Send test"), label).clicked() {
             monitor.try_channel(channel);
         }
     }
@@ -123,7 +127,7 @@ impl Outlets {
 
 fn name(channel: Channel) -> String {
     match channel {
-        Channel::Desktop => "Màn hình này".into(),
+        Channel::Desktop => tr!("Màn hình này", "This screen").into(),
         Channel::Bot(service) => service.to_string(),
     }
 }
@@ -133,15 +137,15 @@ fn confirm_unlink(ui: &Ui, monitor: &Monitor, service: Service, outlet: &Outlet)
     let mut is_open = outlet.link.is_some();
     let modal = Modal::new(Id::unique("ngắt bot")).show(ui.ctx(), |ui| {
         ui.set_width(360.0);
-        ui.label(RichText::new(format!("Ngắt {service}?")).font(bold(16.0)));
-        let who = outlet.link.as_ref().map_or("Người nhận", |link| &link.name);
-        ui.label(format!("{who} sẽ không nhận được cảnh báo nữa, và chương trình quên mã của bot. Muốn dùng lại thì phải nối từ đầu."));
+        ui.label(RichText::new(trf!("Ngắt {service}?", "Disconnect {service}?")).font(bold(16.0)));
+        let who = outlet.link.as_ref().map_or(tr!("Người nhận", "The recipient"), |link| &link.name);
+        ui.label(trf!("{who} sẽ không nhận được cảnh báo nữa, và chương trình quên mã của bot. Muốn dùng lại thì phải nối từ đầu.", "{who} will no longer receive alerts, and the program will forget the bot token. To use it again you will have to connect from the start."));
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.button("Giữ lại").clicked() {
+            if ui.button(tr!("Giữ lại", "Keep")).clicked() {
                 is_open = false;
             }
-            if ui.button("Ngắt hẳn").clicked() {
+            if ui.button(tr!("Ngắt hẳn", "Disconnect")).clicked() {
                 monitor.unlink(service);
                 is_open = false;
             }

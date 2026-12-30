@@ -14,6 +14,7 @@ use crate::send::queue::Tempo;
 use crate::send::{Address, Carrier, Channel, Contact, Failure, Service, Token};
 use crate::stats::MINUTE;
 use crate::store::{RouteRow, Store, TargetRow};
+use crate::{tr, trf};
 use anyhow::Result;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io;
@@ -501,7 +502,9 @@ impl Collector {
                         lock(&self.state).add_error = problem;
                         chosen.into_iter().for_each(|addr| self.insert(&host, addr));
                     }
-                    Ok(_) => lock(&self.state).add_error = Some(format!("Không tìm thấy địa chỉ của “{host}”.")),
+                    Ok(_) => {
+                        lock(&self.state).add_error = Some(trf!("Không tìm thấy địa chỉ của “{host}”.", "No address found for “{host}”."))
+                    }
                     Err(reason) => lock(&self.state).add_error = Some(reason),
                 }
             }
@@ -822,16 +825,21 @@ impl Collector {
     }
 
     fn note_disk(&self, result: Result<()>) {
-        lock(&self.state).disk_error = result.err().map(|error| format!("Không ghi được lịch sử: {error:#}"));
+        lock(&self.state).disk_error =
+            result.err().map(|error| trf!("Không ghi được lịch sử: {error:#}", "Cannot write the history: {error:#}"));
     }
 }
 
 fn explain(error: &io::Error) -> String {
     if cfg!(target_os = "linux") && error.kind() == io::ErrorKind::PermissionDenied {
-        "Máy này không cho người dùng thường gửi ping. Chạy lệnh sau, chương trình sẽ tự đo lại: \
+        tr!(
+            "Máy này không cho người dùng thường gửi ping. Chạy lệnh sau, chương trình sẽ tự đo lại: \
+         sudo sysctl -w net.ipv4.ping_group_range=\"0 2147483647\"",
+            "This computer does not let normal users send pings. Run the command below and the program will resume by itself: \
          sudo sysctl -w net.ipv4.ping_group_range=\"0 2147483647\""
-            .into()
+        )
+        .into()
     } else {
-        format!("Không đo được: {error}")
+        trf!("Không đo được: {error}", "Cannot measure: {error}")
     }
 }

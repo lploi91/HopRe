@@ -16,6 +16,7 @@ use crate::monitor::{Monitor, Target};
 use crate::route::diff::{RowKind, align};
 use crate::stats::{Bucket, HopStats};
 use crate::store::RouteRow;
+use crate::{tr, trf};
 use egui::emath::GuiRounding as _;
 use egui::{
     Align, Align2, Button, Color32, Frame, Label, Layout, Popup, Rangef, Rect, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui,
@@ -78,9 +79,9 @@ fn swaps(routes: &[RouteRow], since: Millis) -> Vec<Vec<Swap>> {
 fn verdict(health: &Health, destination: Option<&HopStats>, target: &Target) -> (Grade, &'static str) {
     let named = |grade: Grade| (grade, grade.name());
     match health {
-        Health::Paused => return (Grade::Silent, "Tạm dừng"),
-        Health::Stuck(_) => return (Grade::Poor, "Không gửi được"),
-        Health::Starting if destination.is_none_or(|stats| stats.sent == 0) => return (Grade::Silent, "Đang đo"),
+        Health::Paused => return (Grade::Silent, tr!("Tạm dừng", "Paused")),
+        Health::Stuck(_) => return (Grade::Poor, tr!("Không gửi được", "Cannot send")),
+        Health::Starting if destination.is_none_or(|stats| stats.sent == 0) => return (Grade::Silent, tr!("Đang đo", "Measuring")),
         _ => {}
     }
     // Cổng đang canh bị hỏng thì đích cũng là kém, dù ping vẫn tốt.
@@ -195,8 +196,8 @@ impl Card<'_> {
             ui.spacing_mut().item_spacing.x = 6.0;
             act = self.more(ui);
             if is_roomy {
-                let open = ui.button("Mở");
-                open.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Mở {}", row.name())));
+                let open = ui.button(tr!("Mở", "Open"));
+                open.widget_info(|| WidgetInfo::labeled(Role::Button, true, trf!("Mở {}", "Open {}", row.name())));
                 if open.clicked() {
                     act = Some(Act::Open(row.id));
                 }
@@ -204,7 +205,7 @@ impl Card<'_> {
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let loss = destination.filter(|stats| is_roomy && stats.sent > 0).map(|stats| {
                     let grade = if stats.avg_us.is_none() { Grade::Silent } else { Grade::of_loss(stats.loss(), &self.target.rules) };
-                    (format!("mất {}", format::percent(stats.loss())), grade)
+                    (trf!("mất {}", "loss {}", format::percent(stats.loss())), grade)
                 });
                 let width = |text: &str| ui.painter().layout_no_wrap(text.to_owned(), bold(SMALL), Color32::WHITE).size().x + 24.0;
                 let pills = width(verdict) + loss.as_ref().map_or(0.0, |(text, _)| width(text));
@@ -212,8 +213,9 @@ impl Card<'_> {
                 let name = ui.painter().layout_no_wrap(row.name(), bold(BODY), Color32::WHITE).size().x;
                 let title = Button::new(RichText::new(row.name()).font(bold(BODY))).frame(false).truncate();
                 let title = ui.add_sized([name.min(room), 24.0], title);
-                title.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Thẻ {}, {verdict}", row.name())));
-                if title.on_hover_text(format!("{}\nBấm để mở trang chi tiết", row.addr)).clicked() {
+                title.widget_info(|| WidgetInfo::labeled(Role::Button, true, trf!("Thẻ {}, {verdict}", "Card {}, {verdict}", row.name())));
+                if title.on_hover_text(trf!("{}\nBấm để mở trang chi tiết", "{}\nClick to open the details page", row.addr)).clicked()
+                {
                     act = Some(Act::Open(row.id));
                 }
                 let addr = row.addr.to_string();
@@ -223,7 +225,8 @@ impl Card<'_> {
                 }
                 grade::pill(ui, verdict, grade).on_hover_text(status);
                 if let Some((text, grade)) = loss {
-                    grade::pill(ui, &text, grade).on_hover_text("Mất gói tới đích trong 10 phút gần nhất");
+                    grade::pill(ui, &text, grade)
+                        .on_hover_text(tr!("Mất gói tới đích trong 10 phút gần nhất", "Packet loss to the target in the last 10 minutes"));
                 }
             });
         });
@@ -234,20 +237,20 @@ impl Card<'_> {
     fn more(&self, ui: &mut Ui) -> Option<Act> {
         let row = &self.target.row;
         let (rect, response) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Thêm việc với {}", row.name())));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, trf!("Thêm việc với {}", "More actions for {}", row.name())));
         draw::backdrop(ui.painter(), &response, false, palette(ui));
         for y in [-5.0, 0.0, 5.0] {
             ui.painter().circle_filled(rect.center() + vec2(0.0, y), 1.6, palette(ui).ink);
         }
         let shown = Popup::menu(&response).show(|ui| {
-            if ui.button("Mở trang chi tiết").clicked() {
+            if ui.button(tr!("Mở trang chi tiết", "Open the details page")).clicked() {
                 return Some(Act::Open(row.id));
             }
-            if ui.button(if row.paused { "Đo tiếp" } else { "Tạm dừng" }).clicked() {
+            if ui.button(if row.paused { tr!("Đo tiếp", "Resume") } else { tr!("Tạm dừng", "Pause") }).clicked() {
                 self.monitor.set_paused(row.id, !row.paused);
             }
             let wanted = Wanted { target: row.id, subject: Subject::Destination, shows_changes: self.detours != Detours::Hidden };
-            let exports = ui.button("Xuất báo cáo").clicked();
+            let exports = ui.button(tr!("Xuất báo cáo", "Export report")).clicked();
             exports.then(|| Act::Export(Request { graphs: vec![wanted], range: PERIOD.range(self.now) }))
         });
         shown.and_then(|shown| shown.inner)
@@ -263,8 +266,9 @@ impl Card<'_> {
         ui.spacing_mut().item_spacing.y = 0.0;
 
         let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-        let [loss, last] = if is_small { ["Mất", "Nay"] } else { ["Mất gói", "Hiện tại"] };
-        for (index, name) in ["Hop", "Địa chỉ", loss, last, "TB", "Jitter"].into_iter().enumerate() {
+        let [loss, last] =
+            if is_small { [tr!("Mất", "Loss"), tr!("Nay", "Now")] } else { [tr!("Mất gói", "Loss"), tr!("Hiện tại", "Latest")] };
+        for (index, name) in ["Hop", tr!("Địa chỉ", "Address"), loss, last, tr!("TB", "Avg"), "Jitter"].into_iter().enumerate() {
             let align = if index == 1 { Align2::LEFT_CENTER } else { Align2::RIGHT_CENTER };
             draw::text(ui.painter(), columns.cell(index, head), align, name, regular(SMALL), palette.muted);
         }
@@ -285,12 +289,17 @@ impl Card<'_> {
             let cells = cells.get(index).copied().unwrap_or(Cells { loss: gray, last: gray, avg: gray });
             let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
             let is_picked = own == subject;
-            let hop = if own == Subject::Destination { "Đích".into() } else { (index + 1).to_string() };
-            let told = addr.map_or("không trả lời".into(), |addr| addr.to_string());
+            let hop = if own == Subject::Destination { tr!("Đích", "Dest").into() } else { (index + 1).to_string() };
+            let told = addr.map_or(tr!("không trả lời", "no reply").into(), |addr| addr.to_string());
             response.widget_info(|| {
-                let times = if changed.is_empty() { String::new() } else { format!(", {} lần đổi", changed.len()) };
+                let times = if changed.is_empty() { String::new() } else { trf!(", {} lần đổi", ", changes: {}", changed.len()) };
                 let spoken = if own == Subject::Destination { hop.clone() } else { format!("Hop {hop}") };
-                let label = format!("{}: {spoken}, {told}, mất gói {}{times}", self.target.row.name(), format::percent(stats.loss()));
+                let label = trf!(
+                    "{}: {spoken}, {told}, mất gói {}{times}",
+                    "{}: {spoken}, {told}, packet loss {}{times}",
+                    self.target.row.name(),
+                    format::percent(stats.loss())
+                );
                 WidgetInfo::selected(Role::Row, true, is_picked, label)
             });
             let painter = ui.painter_at(rect);
@@ -344,23 +353,30 @@ impl Card<'_> {
     }
 
     fn details(&self, ui: &mut Ui, addr: Option<IpAddr>, stats: &HopStats, cells: Cells, changed: &[Swap]) {
-        let told = |addr: Option<IpAddr>| addr.map_or("im lặng".into(), |addr| addr.to_string());
+        let told = |addr: Option<IpAddr>| addr.map_or(tr!("im lặng", "silent").into(), |addr| addr.to_string());
         let name = hops::name(self.names, addr).map_or(String::new(), |name| format!("  {name}"));
-        ui.label(RichText::new(format!("{}{name}", addr.map_or("Không trả lời".into(), |addr| addr.to_string()))).strong());
+        ui.label(
+            RichText::new(format!("{}{name}", addr.map_or(tr!("Không trả lời", "No reply").into(), |addr| addr.to_string()))).strong(),
+        );
         if let (Some(least), Some(most)) = (stats.min_us, stats.max_us) {
-            ui.label(format!("Độ trễ thấp nhất {} ms, cao nhất {} ms", format::ms(least), format::ms(most)));
+            ui.label(trf!(
+                "Độ trễ thấp nhất {} ms, cao nhất {} ms",
+                "Lowest latency {} ms, highest {} ms",
+                format::ms(least),
+                format::ms(most)
+            ));
         }
         if cells.is_only_here() {
-            ui.label("Ô không tô: chỉ riêng router này trả lời ping ít hoặc chậm. Các hop sau vẫn tốt, nên đường truyền không hỏng.");
+            ui.label(tr!("Ô không tô: chỉ riêng router này trả lời ping ít hoặc chậm. Các hop sau vẫn tốt, nên đường truyền không hỏng.", "Uncoloured cell: only this router answers pings rarely or slowly. The hops after it are fine, so the connection is not at fault."));
         }
         for swap in changed.iter().rev().take(MOST_CHANGES) {
             let at = moment(swap.at, self.now);
             ui.label(match swap.old {
-                Some(old) => format!("{at}: đổi từ {old} sang {}", told(swap.new)),
-                None => format!("{at}: thêm {}", told(swap.new)),
+                Some(old) => trf!("{at}: đổi từ {old} sang {}", "{at}: changed from {old} to {}", told(swap.new)),
+                None => trf!("{at}: thêm {}", "{at}: added {}", told(swap.new)),
             });
         }
-        ui.label(RichText::new("Bấm để xem đồ thị của hop này").small().weak());
+        ui.label(RichText::new(tr!("Bấm để xem đồ thị của hop này", "Click to see the graph of this hop")).small().weak());
     }
 
     /// Những lần đổi đường gần nhất, mới trước. Trả về mã của lần vừa được bấm.
@@ -374,17 +390,24 @@ impl Card<'_> {
         ui.spacing_mut().item_spacing.y = 0.0;
         for row in recent.iter().take(MOST_CHANGES) {
             let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::click());
-            let text = format!("{}  {}", moment(row.first, self.now), self.target.change(row.id).unwrap_or("Đổi đường".into()));
-            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{}: đổi đường {text}", self.target.row.name())));
+            let text = format!(
+                "{}  {}",
+                moment(row.first, self.now),
+                self.target.change(row.id).unwrap_or(tr!("Đổi đường", "Route change").into())
+            );
+            response.widget_info(|| {
+                WidgetInfo::labeled(Role::Button, true, trf!("{}: đổi đường {text}", "{}: route change {text}", self.target.row.name()))
+            });
             draw::backdrop(ui.painter(), &response, false, palette);
             draw::diamond(ui.painter(), pos2(rect.left() + 7.0, rect.center().y), 4.0, DETOUR, Stroke::NONE);
             draw::text(ui.painter(), rect.with_min_x(rect.left() + 16.0), Align2::LEFT_CENTER, text, regular(SMALL), palette.ink);
-            if response.on_hover_text("Bấm để so sánh đường cũ và đường mới").clicked() {
+            if response.on_hover_text(tr!("Bấm để so sánh đường cũ và đường mới", "Click to compare the old and new routes")).clicked()
+            {
                 clicked = Some(row.id);
             }
         }
         if recent.len() > MOST_CHANGES {
-            ui.label(RichText::new(format!("và {} lần khác", recent.len() - MOST_CHANGES)).small().weak());
+            ui.label(RichText::new(trf!("và {} lần khác", "and {} more", recent.len() - MOST_CHANGES)).small().weak());
         }
         clicked
     }
@@ -397,7 +420,9 @@ impl Card<'_> {
         let (title, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
         let (whole, response) = ui.allocate_exact_size(vec2(ui.available_width(), height + TICKS), Sense::hover());
         draw::text(ui.painter(), title, Align2::LEFT_CENTER, name, bold(SMALL), palette.ink);
-        response.widget_info(|| WidgetInfo::labeled(Role::Image, true, format!("Đồ thị cột của {}, {name}", self.target.row.name())));
+        response.widget_info(|| {
+            WidgetInfo::labeled(Role::Image, true, trf!("Đồ thị cột của {}, {name}", "Bar graph of {}, {name}", self.target.row.name()))
+        });
 
         let plot = Rect::from_min_max(pos2(whole.left() + AXIS, whole.top()), pos2(whole.right(), whole.top() + height));
         let axis = timeline::Axis { left: plot.left(), right: plot.right(), from: range.start, to: range.end };
@@ -439,7 +464,7 @@ impl Card<'_> {
         let found = pointer.and_then(|at| measured.iter().zip(&lengths).find(|(index, length)| spot(**index, **length).contains(at.x)));
         if let Some((index, _)) = found {
             let bucket = &buckets[*index];
-            let value = bucket.avg_us().map_or("mất gói".into(), |us| format!("{} ms", format::ms(us)));
+            let value = bucket.avg_us().map_or(tr!("mất gói", "packet loss").into(), |us| format!("{} ms", format::ms(us)));
             response.on_hover_text_at_pointer(format!("{}  {value}", moment(range.start + *index as Millis * step, self.now)));
         }
     }

@@ -1,5 +1,6 @@
 //! Nhờ môi trường desktop hiện thông báo, qua D-Bus.
 
+use crate::trf;
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -31,7 +32,7 @@ impl Desktop {
                 Ok(())
             }
             // Lần sau nối lại từ đầu, vì có thể phiên làm việc vừa khởi động lại.
-            Err(error) => Err(format!("hệ thống không hiện được thông báo ({error})")),
+            Err(error) => Err(trf!("hệ thống không hiện được thông báo ({error})", "the system cannot show notifications ({error})")),
         }
     }
 }

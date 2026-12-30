@@ -12,6 +12,7 @@ pub mod format;
 pub mod health;
 pub mod history;
 pub mod home;
+pub mod lang;
 pub mod model;
 pub mod monitor;
 pub mod net;

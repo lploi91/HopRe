@@ -1,5 +1,6 @@
 //! Tên máy và địa chỉ.
 
+use crate::{tr, trf};
 use dns_lookup::LookupErrorKind;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs, UdpSocket};
@@ -21,10 +22,10 @@ impl Family {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Auto => "Tự chọn",
+            Self::Auto => tr!("Tự chọn", "Auto"),
             Self::V4 => "IPv4",
             Self::V6 => "IPv6",
-            Self::Both => "Cả hai",
+            Self::Both => tr!("Cả hai", "Both"),
         }
     }
 
@@ -37,7 +38,7 @@ impl Family {
             Self::V6 => (vec![first(true)], "IPv6"),
             Self::Both => (vec![first(false), first(true)], if first(false).is_none() { "IPv4" } else { "IPv6" }),
         };
-        let problem = wanted.contains(&None).then(|| format!("“{host}” không có địa chỉ {missing}."));
+        let problem = wanted.contains(&None).then(|| trf!("“{host}” không có địa chỉ {missing}.", "“{host}” has no {missing} address."));
         (wanted.into_iter().flatten().collect(), problem)
     }
 }
@@ -55,29 +56,30 @@ pub fn host_from_input(text: &str) -> Result<String, String> {
     }
     let host = rest.split(':').next().unwrap_or_default().trim_end_matches('.').to_lowercase();
     if host.is_empty() {
-        return Err("Hãy nhập tên miền hoặc địa chỉ IP.".into());
+        return Err(tr!("Hãy nhập tên miền hoặc địa chỉ IP.", "Enter a domain name or an IP address.").into());
     }
     if host.chars().all(|c| c.is_ascii_digit() || c == '.') {
         return match host.parse::<IpAddr>() {
             Ok(_) => Ok(host),
-            Err(_) => Err(format!("Địa chỉ IP “{host}” chưa đúng.")),
+            Err(_) => Err(trf!("Địa chỉ IP “{host}” chưa đúng.", "The IP address “{host}” is not valid.")),
         };
     }
     match idna::domain_to_ascii(&host) {
         Ok(ascii) if is_host_name(&ascii) => Ok(host),
-        _ => Err(format!("“{text}” không phải tên miền hay địa chỉ IP.")),
+        _ => Err(trf!("“{text}” không phải tên miền hay địa chỉ IP.", "“{text}” is not a domain name or an IP address.")),
     }
 }
 
 fn ipv6_from_input(text: &str) -> Result<String, String> {
     let (addr, zone) = text.split_once('%').map_or((text, None), |(addr, zone)| (addr, Some(zone)));
     match addr.parse::<Ipv6Addr>() {
-        Ok(addr) if addr.is_unicast_link_local() => {
-            Err(format!("{addr} chỉ dùng được giữa hai máy cắm chung một mạng. Hãy dùng địa chỉ IPv6 khác của máy đó."))
-        }
+        Ok(addr) if addr.is_unicast_link_local() => Err(trf!(
+            "{addr} chỉ dùng được giữa hai máy cắm chung một mạng. Hãy dùng địa chỉ IPv6 khác của máy đó.",
+            "{addr} only works between two computers on the same network. Please use another IPv6 address of that computer."
+        )),
         // Viết lại theo dạng gọn, để cùng một địa chỉ thì chỉ có một cách viết.
         Ok(addr) if zone.is_none() => Ok(addr.to_canonical().to_string()),
-        _ => Err(format!("Địa chỉ IP “{text}” chưa đúng.")),
+        _ => Err(trf!("Địa chỉ IP “{text}” chưa đúng.", "The IP address “{text}” is not valid.")),
     }
 }
 
@@ -88,7 +90,12 @@ fn is_host_name(ascii: &str) -> bool {
 
 /// Các địa chỉ của một tên máy. Địa chỉ mà máy này có đường đi tới đứng trước, rồi IPv4 đứng trước IPv6.
 pub fn lookup(host: &str) -> Result<Vec<IpAddr>, String> {
-    let not_found = || format!("Không tìm thấy “{host}”. Hãy kiểm tra lại tên hoặc kết nối mạng.");
+    let not_found = || {
+        trf!(
+            "Không tìm thấy “{host}”. Hãy kiểm tra lại tên hoặc kết nối mạng.",
+            "“{host}” was not found. Check the name or your network connection."
+        )
+    };
     let ascii = idna::domain_to_ascii(host).map_err(|_| not_found())?;
     let mut found = Vec::new();
     for address in (ascii.as_str(), 0).to_socket_addrs().map_err(|_| not_found())? {
@@ -101,7 +108,10 @@ pub fn lookup(host: &str) -> Result<Vec<IpAddr>, String> {
     }
     best_first(&mut found, has_route);
     if found.is_empty() {
-        Err(format!("“{host}” chỉ có địa chỉ dùng trong một mạng, không đo được."))
+        Err(trf!(
+            "“{host}” chỉ có địa chỉ dùng trong một mạng, không đo được.",
+            "“{host}” only has addresses for use inside a local network, so it cannot be measured."
+        ))
     } else {
         Ok(found)
     }

@@ -7,25 +7,33 @@ use crate::history::Window;
 use crate::model::Millis;
 use crate::monitor::KEEP_MINUTES;
 use crate::store::RouteRow;
+use crate::{tr, trf};
 use egui::{Button, Grid, Key, Label, Popup, PopupCloseBehavior, RichText, Role, TextEdit, Ui, WidgetInfo};
 use std::ops::Range;
 
 /// Một độ dài có sẵn để bấm.
 pub struct Usual {
-    pub name: &'static str,
+    /// Tiếng Việt và tiếng Anh.
+    names: [&'static str; 2],
     pub ms: Millis,
     /// Độ dài chia hết cho số đoạn, nên các đoạn cũ không đổi khi thời gian trôi.
     pub buckets: usize,
 }
 
+impl Usual {
+    pub fn name(&self) -> &'static str {
+        tr!(self.names[0], self.names[1])
+    }
+}
+
 pub const LENGTHS: [Usual; 6] = [
     // Đoạn nửa giây, ngắn hơn mọi nhịp đo, nên mỗi vòng đo là một điểm riêng.
-    Usual { name: "10 phút", ms: 10 * MINUTE, buckets: 1200 },
-    Usual { name: "1 giờ", ms: HOUR, buckets: 720 },
-    Usual { name: "6 giờ", ms: 6 * HOUR, buckets: 720 },
-    Usual { name: "24 giờ", ms: DAY, buckets: 720 },
-    Usual { name: "7 ngày", ms: 7 * DAY, buckets: 720 },
-    Usual { name: "30 ngày", ms: 30 * DAY, buckets: 720 },
+    Usual { names: ["10 phút", "10 min"], ms: 10 * MINUTE, buckets: 1200 },
+    Usual { names: ["1 giờ", "1 hour"], ms: HOUR, buckets: 720 },
+    Usual { names: ["6 giờ", "6 hours"], ms: 6 * HOUR, buckets: 720 },
+    Usual { names: ["24 giờ", "24 hours"], ms: DAY, buckets: 720 },
+    Usual { names: ["7 ngày", "7 days"], ms: 7 * DAY, buckets: 720 },
+    Usual { names: ["30 ngày", "30 days"], ms: 30 * DAY, buckets: 720 },
 ];
 
 /// Đồ thị trên cửa sổ có nhiều nhất chừng này đoạn, khi người dùng tự chọn hai đầu.
@@ -151,16 +159,26 @@ impl Draft {
     /// Khoảng đã gõ, hoặc vì sao chưa dùng được.
     fn read(&self, now: Millis) -> Result<Range<Millis>, String> {
         let read = |text: &str, edge| {
-            let unclear = || format!("Chưa hiểu “{}”. Viết như 26/12/2026 08:00, 26/12 hoặc 8h30.", text.trim());
+            let unclear = || {
+                trf!(
+                    "Chưa hiểu “{}”. Viết như 26/12/2026 08:00, 26/12 hoặc 8h30.",
+                    "“{}” was not understood. Write it like 26 Dec 2026 08:00, 26 Dec or 8:30.",
+                    text.trim()
+                )
+            };
             format::parse_moment(text, now, edge).ok_or_else(unclear)
         };
         let range = read(&self.from, Edge::Start)?..read(&self.to, Edge::End)?;
         if range.start >= range.end {
-            Err("Lúc bắt đầu phải trước lúc kết thúc.".into())
+            Err(tr!("Lúc bắt đầu phải trước lúc kết thúc.", "The start must be before the end.").into())
         } else if range.start >= now {
-            Err("Khoảng này chưa tới, nên chưa có số đo.".into())
+            Err(tr!("Khoảng này chưa tới, nên chưa có số đo.", "This period is in the future, so there are no measurements yet.").into())
         } else if range.end - range.start > KEEP_MINUTES {
-            Err("Khoảng dài nhất là 13 tháng, vì số liệu cũ hơn đã bị xoá.".into())
+            Err(tr!(
+                "Khoảng dài nhất là 13 tháng, vì số liệu cũ hơn đã bị xoá.",
+                "The longest period is 13 months, because older data has been deleted."
+            )
+            .into())
         } else {
             Ok(range)
         }
@@ -170,10 +188,10 @@ impl Draft {
     pub fn show(&mut self, ui: &mut Ui, action: &str, now: Millis) -> Option<Range<Millis>> {
         let mut entered = false;
         Grid::new("hai đầu khoảng thời gian").num_columns(2).show(ui, |ui| {
-            for (name, text) in [("Từ", &mut self.from), ("Đến", &mut self.to)] {
+            for (name, text) in [(tr!("Từ", "From"), &mut self.from), (tr!("Đến", "To"), &mut self.to)] {
                 ui.label(name);
                 let field = outlined(ui, |ui| ui.add(TextEdit::singleline(text).desired_width(170.0)));
-                field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, format!("{name} lúc")));
+                field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, trf!("{name} lúc", "{name} time")));
                 if field.changed() {
                     self.problem = None;
                 }
@@ -184,7 +202,7 @@ impl Draft {
         if let Some(problem) = &self.problem {
             targets::problem(ui, problem);
         } else {
-            ui.label(RichText::new("Chỉ gõ ngày thì tính trọn ngày đó").small().weak());
+            ui.label(RichText::new(tr!("Chỉ gõ ngày thì tính trọn ngày đó", "A date alone means the whole day")).small().weak());
         }
         if !(ui.button(action).clicked() || entered) {
             return None;
@@ -196,30 +214,30 @@ impl Draft {
 /// Các nút chọn khoảng, đặt trong một hàng ngang của nơi gọi.
 pub fn bar(ui: &mut Ui, period: &mut Period, draft: &mut Draft, now: Millis) {
     for (index, length) in LENGTHS.iter().enumerate() {
-        ui.selectable_value(&mut period.length, Length::Usual(index), length.name);
+        ui.selectable_value(&mut period.length, Length::Usual(index), length.name());
     }
-    let own = ui.selectable_label(matches!(period.length, Length::Own(_)), "Tuỳ chọn");
+    let own = ui.selectable_label(matches!(period.length, Length::Own(_)), tr!("Tuỳ chọn", "Custom"));
     if own.clicked() {
         *draft = Draft::of(&period.range(now));
     }
     Popup::from_toggle_button_response(&own).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_max_width(270.0);
-        if let Some(range) = draft.show(ui, "Xem khoảng này", now) {
+        if let Some(range) = draft.show(ui, tr!("Xem khoảng này", "View this period"), now) {
             *period = Period::between(&range);
             ui.close();
         }
     });
     ui.add_space(8.0);
-    if ui.button("‹").on_hover_text("Xem sớm hơn").clicked() {
+    if ui.button("‹").on_hover_text(tr!("Xem sớm hơn", "Earlier")).clicked() {
         period.shift(false, now);
     }
-    if ui.add_enabled(period.end.is_some(), Button::new("›")).on_hover_text("Xem muộn hơn").clicked() {
+    if ui.add_enabled(period.end.is_some(), Button::new("›")).on_hover_text(tr!("Xem muộn hơn", "Later")).clicked() {
         period.shift(true, now);
     }
     let range = period.range(now);
     if period.end.is_some() {
         ui.add(Label::new(format!("{} – {}", moment(range.start, now), moment(range.end, now))).extend());
-        if ui.button("Về hiện tại").clicked() {
+        if ui.button(tr!("Về hiện tại", "Back to now")).clicked() {
             period.end = None;
         }
     }
@@ -245,9 +263,9 @@ mod tests {
     #[test]
     fn every_length_splits_evenly() {
         for length in &LENGTHS {
-            assert_eq!(length.ms % length.buckets as Millis, 0, "{}", length.name);
+            assert_eq!(length.ms % length.buckets as Millis, 0, "{}", length.name());
             let step = length.ms / length.buckets as Millis;
-            assert!(step < MINUTE || step % MINUTE == 0, "{}: đoạn phải chứa trọn số phút", length.name);
+            assert!(step < MINUTE || step % MINUTE == 0, "{}: đoạn phải chứa trọn số phút", length.name());
         }
     }
 

@@ -1,7 +1,10 @@
 //! Các sự việc: đích mất kết nối, cổng hỏng, đường chậm, đổi đường. Phần nhận ra chúng nằm trong [`watch`].
 
 use crate::format;
+use crate::lang::{Lang, lang};
 use crate::model::{Millis, Port};
+use crate::net::port;
+use crate::{tr, trf};
 use std::collections::VecDeque;
 
 pub mod watch;
@@ -90,19 +93,31 @@ pub struct EventRow {
     pub last: Option<Millis>,
     /// Ngừng theo dõi lúc chưa hết, nên thật ra còn kéo dài hơn.
     pub cut: bool,
-    /// Nói thêm bằng lời; với đổi đường là mã của đường mới.
+    /// Nói thêm bằng lời, luôn cất bằng tiếng Việt; với đổi đường là mã của đường mới.
     pub detail: String,
 }
+
+/// Phần nói thêm của một sự việc, bằng tiếng đang dùng. Nhờ vậy những gì đã ghi từ trước cũng đổi tiếng theo.
+fn translated(detail: &str) -> String {
+    match detail.split_once(OVER) {
+        Some((value, limit)) if lang() == Lang::En => format!("{}, over the {limit} limit", value.replace(',', ".")),
+        _ => port::translated(detail),
+    }
+}
+
+/// Đứng giữa số đo được và mức đã đặt.
+const OVER: &str = ", quá mức ";
 
 impl EventRow {
     /// Chuyện gì đã xảy ra, chưa viết hoa. Với đổi đường, `change` nói đường mới khác đường cũ ở đâu.
     pub fn words(&self, change: Option<&str>) -> String {
         match self.topic {
-            Topic::Ping => "mất kết nối".into(),
-            Topic::Port(port) => format!("cổng {port} {}", self.detail),
-            Topic::Slow => format!("độ trễ trung bình {}", self.detail),
-            Topic::Loss => format!("mất gói {}", self.detail),
-            Topic::Route => change.map_or("đổi đường".into(), |change| format!("đổi đường. {change}")),
+            Topic::Ping => tr!("mất kết nối", "connection lost").into(),
+            Topic::Port(port) => trf!("cổng {port} {}", "port {port} {}", translated(&self.detail)),
+            Topic::Slow => trf!("độ trễ trung bình {}", "average latency {}", translated(&self.detail)),
+            Topic::Loss => trf!("mất gói {}", "packet loss {}", translated(&self.detail)),
+            Topic::Route => change
+                .map_or(tr!("đổi đường", "route changed").into(), |change| trf!("đổi đường. {change}", "route changed. {change}")),
         }
     }
 
@@ -113,9 +128,9 @@ impl EventRow {
         }
         let length = format::exact_duration((self.last.unwrap_or(now) - self.first).max(0));
         Some(match self.last {
-            None => format!("đang xảy ra, đã {length}"),
-            Some(_) if self.cut => format!("ít nhất {length}"),
-            Some(_) => format!("kéo dài {length}"),
+            None => trf!("đang xảy ra, đã {length}", "ongoing, {length} so far"),
+            Some(_) if self.cut => trf!("ít nhất {length}", "at least {length}"),
+            Some(_) => trf!("kéo dài {length}", "lasted {length}"),
         })
     }
 

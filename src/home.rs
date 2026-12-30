@@ -1,5 +1,6 @@
 //! Nơi cất lịch sử đo, và khoá để không có hai cửa sổ cùng ghi vào đó.
 
+use crate::{tr, trf};
 use std::ffi::OsString;
 use std::fs::{DirBuilder, File, TryLockError};
 use std::io;
@@ -18,12 +19,18 @@ pub struct Home {
 impl Home {
     /// Tạo `dir` nếu chưa có. Chỉ chủ máy đọc được, vì trong đó có mọi nơi họ theo dõi.
     pub fn open(dir: &Path) -> Result<Self, String> {
-        Self::claim(dir, "Chương trình đang chạy ở một cửa sổ khác. Hãy dùng cửa sổ đó.")
+        Self::claim(
+            dir,
+            tr!(
+                "Chương trình đang chạy ở một cửa sổ khác. Hãy dùng cửa sổ đó.",
+                "The program is already running in another window. Please use that window."
+            ),
+        )
     }
 
     /// Như [`Self::open`], nhưng tự chọn lời báo khi thư mục đang có chương trình khác dùng.
     pub fn claim(dir: &Path, taken: &str) -> Result<Self, String> {
-        let broken = |error: io::Error| format!("Không dùng được thư mục {}: {error}", dir.display());
+        let broken = |error: io::Error| trf!("Không dùng được thư mục {}: {error}", "Cannot use the folder {}: {error}", dir.display());
         let mut folder = DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);

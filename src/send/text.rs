@@ -5,6 +5,7 @@ use crate::NAME;
 use crate::alert::{EventRow, Topic};
 use crate::format::{capitalized, clock, exact_duration, local, uncapitalized};
 use crate::model::Millis;
+use crate::{tr, trf};
 
 /// Một sự việc cần kể, kèm những gì phải tra thêm.
 #[derive(Clone, Debug)]
@@ -103,30 +104,63 @@ impl Story {
         let what = match (event.topic, event.last) {
             (Topic::Route, _) if times == 1 => {
                 let change = change.as_ref().map_or(String::new(), |change| format!(". {change}"));
-                format!("đổi đường lúc {from}{change}")
+                trf!("đổi đường lúc {from}{change}", "route changed at {from}{change}")
             }
             (Topic::Route, _) => {
-                let change = change.as_ref().map_or(String::new(), |change| format!(". Lần cuối {}", uncapitalized(change)));
-                format!("đổi đường {times} lần từ {from} tới {}{change}", at(event.first))
+                let change = change.as_ref().map_or(String::new(), |change| trf!(". Lần cuối {}", ". Latest: {}", uncapitalized(change)));
+                trf!(
+                    "đổi đường {times} lần từ {from} tới {}{change}",
+                    "route changed {times} times from {from} to {}{change}",
+                    at(event.first)
+                )
             }
-            (_, None) if times == 1 => format!("{what} từ {from}"),
-            (_, None) => format!("{brief} {times} lần từ {from}, lần này từ {} {not_yet}", at(event.first)),
+            (_, None) if times == 1 => trf!("{what} từ {from}", "{what} since {from}"),
+            (_, None) => trf!(
+                "{brief} {times} lần từ {from}, lần này từ {} {not_yet}",
+                "{brief} {times} times since {from}, latest at {}, {not_yet}",
+                at(event.first)
+            ),
             (_, Some(last)) if event.cut => match fine {
-                Some(seen) if times == 1 && *is_known => format!("{running}, kiểm tra lúc {}", at(*seen)),
-                Some(seen) if times == 1 => format!("{what} từ {from}, kiểm tra lúc {} thì {already}", at(*seen)),
-                Some(seen) => format!("{brief} {times} lần từ {from}, kiểm tra lúc {} thì {already}", at(*seen)),
-                None if times == 1 => format!("{what} từ {from}, tới lúc thôi theo dõi ({}) {not_yet}", at(last)),
-                None => format!("{brief} {times} lần từ {from}, tới lúc thôi theo dõi ({}) {not_yet}", at(last)),
+                Some(seen) if times == 1 && *is_known => trf!("{running}, kiểm tra lúc {}", "{running}, checked at {}", at(*seen)),
+                Some(seen) if times == 1 => {
+                    trf!("{what} từ {from}, kiểm tra lúc {} thì {already}", "{what} since {from}, {already} when checked at {}", at(*seen))
+                }
+                Some(seen) => trf!(
+                    "{brief} {times} lần từ {from}, kiểm tra lúc {} thì {already}",
+                    "{brief} {times} times since {from}, {already} when checked at {}",
+                    at(*seen)
+                ),
+                None if times == 1 => trf!(
+                    "{what} từ {from}, tới lúc thôi theo dõi ({}) {not_yet}",
+                    "{what} since {from}, {not_yet} when monitoring stopped at {}",
+                    at(last)
+                ),
+                None => trf!(
+                    "{brief} {times} lần từ {from}, tới lúc thôi theo dõi ({}) {not_yet}",
+                    "{brief} {times} times since {from}, {not_yet} when monitoring stopped at {}",
+                    at(last)
+                ),
             },
-            (_, Some(last)) if times == 1 && *is_known => format!("{back} lúc {}, sau {}", at(last), exact_duration(last - event.first)),
+            (_, Some(last)) if times == 1 && *is_known => {
+                trf!("{back} lúc {}, sau {}", "{back} at {}, after {}", at(last), exact_duration(last - event.first))
+            }
             (_, Some(last)) if times == 1 => {
-                format!("{what} từ {from} tới {} ({}), nay {already}", at(last), exact_duration(last - event.first))
+                trf!(
+                    "{what} từ {from} tới {} ({}), nay {already}",
+                    "{what} from {from} to {} ({}), now {already}",
+                    at(last),
+                    exact_duration(last - event.first)
+                )
             }
             (_, Some(last)) => {
                 let length = |fact: &Fact| fact.post.event.last.map_or(0, |last| last - fact.post.event.first);
-                let least = if self.facts.iter().any(|fact| fact.post.event.cut) { "ít nhất " } else { "" };
+                let least = if self.facts.iter().any(|fact| fact.post.event.cut) { tr!("ít nhất ", "at least ") } else { "" };
                 let total = exact_duration(self.facts.iter().map(length).sum());
-                format!("{brief} {times} lần từ {from} tới {}, cộng lại {least}{total}, nay {already}", at(last))
+                trf!(
+                    "{brief} {times} lần từ {from} tới {}, cộng lại {least}{total}, nay {already}",
+                    "{brief} {times} times from {from} to {}, {least}{total} in total, now {already}",
+                    at(last)
+                )
             }
         };
         format!("{mark} {host}: {what}")
@@ -140,13 +174,23 @@ fn tell_together(crowd: &[&Story], kind: Outage, is_everyone: bool, now: Millis)
     let last = crowd.iter().map(|story| story.moment()).max().unwrap_or_default();
     let length = exact_duration(last - first);
     let what = match kind {
-        Outage::Began => format!("mất kết nối từ {}", at(first)),
-        Outage::Ended => format!("có kết nối lại lúc {}, sau {length}", at(last)),
-        Outage::Whole => format!("mất kết nối từ {} tới {} ({length}), nay đã có lại", at(first), at(last)),
+        Outage::Began => trf!("mất kết nối từ {}", "connection lost since {}", at(first)),
+        Outage::Ended => trf!("có kết nối lại lúc {}, sau {length}", "connection restored at {}, after {length}", at(last)),
+        Outage::Whole => trf!(
+            "mất kết nối từ {} tới {} ({length}), nay đã có lại",
+            "connection lost from {} to {} ({length}), now back up",
+            at(first),
+            at(last)
+        ),
     };
     let mark = if kind == Outage::Began { "🔴" } else { "🟢" };
-    let who = if is_everyone { format!("Cả {} đích", crowd.len()) } else { format!("{} đích", crowd.len()) };
-    let guess = if is_everyone && kind != Outage::Ended { ", có thể do mạng của máy này" } else { "" };
+    let who =
+        if is_everyone { trf!("Cả {} đích", "All {} targets", crowd.len()) } else { trf!("{} đích", "{} targets", crowd.len()) };
+    let guess = if is_everyone && kind != Outage::Ended {
+        tr!(", có thể do mạng của máy này", ", possibly this computer's own network")
+    } else {
+        ""
+    };
     let hosts: Vec<&str> = crowd.iter().map(|story| story.facts[0].host.as_str()).collect();
     (last, format!("{mark} {who}: {what}{guess} ({})", hosts.join(", ")))
 }
@@ -175,29 +219,29 @@ fn words(event: &EventRow) -> Words {
         Topic::Port(port) => Words {
             brief: what.clone(),
             what,
-            back: format!("cổng {port} chạy lại"),
-            fine: format!("cổng {port} đang chạy"),
-            already: "đã chạy lại",
-            not_yet: "vẫn chưa chạy lại",
+            back: trf!("cổng {port} chạy lại", "port {port} is working again"),
+            fine: trf!("cổng {port} đang chạy", "port {port} is working"),
+            already: tr!("đã chạy lại", "working again"),
+            not_yet: tr!("vẫn chưa chạy lại", "still not working"),
         },
         Topic::Slow | Topic::Loss => {
-            let subject = if event.topic == Topic::Slow { "độ trễ" } else { "mất gói" };
+            let subject = if event.topic == Topic::Slow { tr!("độ trễ", "latency") } else { tr!("mất gói", "packet loss") };
             Words {
                 what: format!("{what},"),
-                brief: format!("{subject} quá mức"),
-                back: format!("{subject} xuống lại dưới mức"),
-                fine: format!("{subject} đang dưới mức"),
-                already: "đã xuống lại",
-                not_yet: "vẫn chưa xuống",
+                brief: trf!("{subject} quá mức", "{subject} over the limit"),
+                back: trf!("{subject} xuống lại dưới mức", "{subject} back under the limit"),
+                fine: trf!("{subject} đang dưới mức", "{subject} is under the limit"),
+                already: tr!("đã xuống lại", "back under the limit"),
+                not_yet: tr!("vẫn chưa xuống", "still over the limit"),
             }
         }
         Topic::Ping | Topic::Route => Words {
             brief: what.clone(),
             what,
-            back: "có kết nối lại".into(),
-            fine: "đang có kết nối".into(),
-            already: "đã có lại",
-            not_yet: "vẫn chưa có lại",
+            back: tr!("có kết nối lại", "connection restored").into(),
+            fine: tr!("đang có kết nối", "connected").into(),
+            already: tr!("đã có lại", "back up"),
+            not_yet: tr!("vẫn chưa có lại", "still down"),
         },
     }
 }
@@ -213,7 +257,9 @@ pub fn fit(lines: &[String], most: usize) -> String {
     if length(&whole) <= most {
         return whole;
     }
-    let shorter = |kept: usize| format!("{}\n… và {} việc nữa, xem trong nhật ký", lines[..kept].join("\n"), lines.len() - kept);
+    let shorter = |kept: usize| {
+        trf!("{}\n… và {} việc nữa, xem trong nhật ký", "{}\n… and {} more, see the log", lines[..kept].join("\n"), lines.len() - kept)
+    };
     (1..lines.len()).rev().map(shorter).find(|text| length(text) <= most).unwrap_or_else(|| cut(&whole, most))
 }
 
@@ -236,7 +282,7 @@ pub fn headline(lines: &[String], most: usize) -> (String, String) {
     {
         return (who.to_owned(), cut(&capitalized(what), most));
     }
-    let title = if lines.len() > 1 { format!("{} sự việc mới", lines.len()) } else { NAME.to_owned() };
+    let title = if lines.len() > 1 { trf!("{} sự việc mới", "{} new events", lines.len()) } else { NAME.to_owned() };
     (title, fit(lines, most))
 }
 
@@ -244,6 +290,7 @@ pub fn headline(lines: &[String], most: usize) -> (String, String) {
 mod tests {
     use super::*;
     use crate::format::{DAY, midnight};
+    use crate::lang::testing::in_english;
     use crate::model::Port;
 
     const WEB: Topic = Topic::Port(Port::Tcp(443));
@@ -410,5 +457,34 @@ mod tests {
         let three = [two[0].clone(), two[1].clone(), line("🔴 c.vn: mất kết nối")];
         assert_eq!(headline(&three, 60).1, "🔴 a.vn: mất kết nối\n… và 2 việc nữa, xem trong nhật ký");
         assert_eq!(headline(&[line("Tin thử")], 99), (line(NAME), line("Tin thử")));
+    }
+
+    /// Dữ liệu cất bằng tiếng Việt vẫn kể được bằng tiếng Anh.
+    #[test]
+    fn stories_are_told_in_english_too() {
+        let told = |facts: Vec<Fact>| in_english(&[], || told(facts));
+        let outage = |last| fact(1, Topic::Ping, 130, last);
+        assert_eq!(told(vec![outage(None)]), "🔴 a.vn: connection lost since 14:02:10");
+        assert_eq!(told(vec![known(outage(Some(320)))]), "🟢 a.vn: connection restored at 14:05:20, after 3 min 10 s");
+        assert_eq!(told(vec![outage(Some(320))]), "🟢 a.vn: connection lost from 14:02:10 to 14:05:20 (3 min 10 s), now back up");
+        assert_eq!(told(vec![fact(1, WEB, 130, None)]), "🔴 a.vn: port TCP 443 refused the connection since 14:02:10");
+        assert_eq!(told(vec![fact(1, Topic::Slow, 130, None)]), "🟡 a.vn: average latency 312.4 ms, over the 150 ms limit, since 14:02:10");
+        for topic in [Topic::Ping, WEB, Topic::Slow, Topic::Loss, Topic::Route] {
+            for (last, fine) in [(None, None), (Some(200), None), (Some(200), Some(260))] {
+                for facts in [vec![fact(1, topic, 130, last)], vec![fact(1, topic, 10, Some(70)), fact(1, topic, 130, last)]] {
+                    let told_plain = told(facts.clone());
+                    assert!(told_plain.contains("a.vn: "));
+                    told(
+                        facts
+                            .into_iter()
+                            .map(|fact| if fact.post.event.last.is_some() { known(cut_short(fact, fine)) } else { fact })
+                            .collect(),
+                    );
+                }
+            }
+        }
+        for last in [None, Some(320)] {
+            told((1..=3).map(|target| fact(target, Topic::Ping, 130, last)).collect());
+        }
     }
 }

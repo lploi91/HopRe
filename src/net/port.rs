@@ -1,5 +1,6 @@
 //! Thử một cổng TCP hoặc UDP của đích.
 
+use crate::lang::{Lang, lang};
 use crate::model::Port;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, UdpSocket};
@@ -25,14 +26,41 @@ pub enum Outcome {
 /// Lời nói khi máy đích từ chối. Khác với im lặng, từ chối nghĩa là máy đó còn sống.
 pub const REFUSED: &str = "bị từ chối";
 
+const SILENT: &str = "không trả lời";
+const FAILED: &str = "không thử được: ";
+/// Những lý do không thử được, và cách nói bằng tiếng Anh. Lý do khác thì là lời của hệ điều hành.
+const NO_HOST: &str = "không tới được máy đích";
+const NO_IPV6: &str = "máy này không có đường ra IPv6";
+const NO_NETWORK: &str = "máy này không có đường ra mạng";
+const BLOCKED: &str = "tường lửa của máy này chặn";
+const ENGLISH: [(&str, &str); 6] = [
+    (REFUSED, "refused the connection"),
+    (SILENT, "is not responding"),
+    (NO_HOST, "the target cannot be reached"),
+    (NO_IPV6, "this computer has no IPv6 route"),
+    (NO_NETWORK, "this computer has no network route"),
+    (BLOCKED, "blocked by the firewall on this computer"),
+];
+
+/// Lời của [`Outcome::fault`], bằng tiếng đang dùng.
+pub fn translated(fault: &str) -> String {
+    let known = |text: &str| ENGLISH.iter().find(|(vi, _)| *vi == text).map_or(text, |(_, en)| en).to_owned();
+    match fault.strip_prefix(FAILED) {
+        _ if lang() == Lang::Vi => fault.to_owned(),
+        Some(reason) => format!("could not be checked: {}", known(reason)),
+        None => known(fault),
+    }
+}
+
 impl Outcome {
-    /// Hỏng thế nào, viết ngay sau tên cổng.
+    /// Hỏng thế nào, viết ngay sau tên cổng. Luôn là tiếng Việt, vì được ghi vào lịch sử; [`translated`] đổi sang tiếng đang
+    /// dùng lúc hiện ra.
     pub fn fault(&self) -> String {
         match self {
             Self::Open { .. } => String::new(),
             Self::Refused => REFUSED.into(),
-            Self::Silent => "không trả lời".into(),
-            Self::Failed(reason) => format!("không thử được: {reason}"),
+            Self::Silent => SILENT.into(),
+            Self::Failed(reason) => format!("{FAILED}{reason}"),
         }
     }
 }
@@ -82,11 +110,11 @@ fn outcome_of(error: &io::Error, addr: IpAddr) -> Outcome {
         // Linux và Windows gọi việc UDP bị từ chối bằng hai tên khác nhau.
         ConnectionRefused | ConnectionReset => Outcome::Refused,
         TimedOut | WouldBlock => Outcome::Silent,
-        HostUnreachable => Outcome::Failed("không tới được máy đích".into()),
+        HostUnreachable => Outcome::Failed(NO_HOST.into()),
         // Mạng chưa có IPv6 thì máy cũng không có địa chỉ nào để gửi đi.
-        NetworkUnreachable | NetworkDown | AddrNotAvailable if addr.is_ipv6() => Outcome::Failed("máy này không có đường ra IPv6".into()),
-        NetworkUnreachable | NetworkDown => Outcome::Failed("máy này không có đường ra mạng".into()),
-        PermissionDenied => Outcome::Failed("tường lửa của máy này chặn".into()),
+        NetworkUnreachable | NetworkDown | AddrNotAvailable if addr.is_ipv6() => Outcome::Failed(NO_IPV6.into()),
+        NetworkUnreachable | NetworkDown => Outcome::Failed(NO_NETWORK.into()),
+        PermissionDenied => Outcome::Failed(BLOCKED.into()),
         _ => Outcome::Failed(error.to_string()),
     }
 }

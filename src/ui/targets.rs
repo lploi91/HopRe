@@ -8,6 +8,7 @@ use crate::model::Millis;
 use crate::monitor::{Monitor, State, Target};
 use crate::net::resolve::Family;
 use crate::stats::Series;
+use crate::{tr, trf};
 use egui::{
     Align2, Button, Frame, Key, Label, Margin, Painter, Rect, Response, RichText, Role, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui,
     WidgetInfo, pos2, vec2,
@@ -80,7 +81,7 @@ pub fn show(ui: &mut Ui, state: &State, monitor: &Monitor, draft: &mut Draft, se
 pub fn entry(ui: &mut Ui, name: &str, is_open: bool, troubles: usize, icon: impl FnOnce(&Painter, Rect, &Palette)) -> bool {
     let palette = palette(ui);
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
-    let label = if troubles > 0 { format!("{name}, {troubles} việc đang xảy ra") } else { name.to_owned() };
+    let label = if troubles > 0 { trf!("{name}, {troubles} việc đang xảy ra", "{name}, {troubles} ongoing") } else { name.to_owned() };
     response.widget_info(|| WidgetInfo::selected(Role::ListItem, true, is_open, &label));
     draw::backdrop(ui.painter(), &response, is_open, palette);
     if troubles > 0 {
@@ -97,14 +98,14 @@ pub fn entry(ui: &mut Ui, name: &str, is_open: bool, troubles: usize, icon: impl
 }
 
 fn adder(ui: &mut Ui, state: &State, monitor: &Monitor, Draft { input, family }: &mut Draft) {
-    const HINT: &str = "Tên miền hoặc địa chỉ IP";
+    let hint = tr!("Tên miền hoặc địa chỉ IP", "Domain or IP address");
     ui.horizontal(|ui| {
         let button = 58.0;
         let width = ui.available_width() - button - ui.spacing().item_spacing.x;
-        let field = ui.add(TextEdit::singleline(input).hint_text(HINT).desired_width(width).margin(vec2(8.0, 5.0)));
-        field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, HINT));
+        let field = ui.add(TextEdit::singleline(input).hint_text(hint).desired_width(width).margin(vec2(8.0, 5.0)));
+        field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, hint));
         let entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-        let clicked = ui.add_sized([button, 28.0], Button::new("Thêm")).clicked();
+        let clicked = ui.add_sized([button, 28.0], Button::new(tr!("Thêm", "Add"))).clicked();
         if (entered || clicked) && !input.trim().is_empty() {
             monitor.add(input, *family);
             input.clear();
@@ -118,15 +119,21 @@ fn adder(ui: &mut Ui, state: &State, monitor: &Monitor, Draft { input, family }:
         for choice in Family::ALL {
             let button = ui.selectable_value(family, choice, RichText::new(choice.name()).small());
             button.on_hover_text(match choice {
-                Family::Auto => "Tên miền có cả hai loại địa chỉ thì đo qua IPv4, trừ khi mạng này chỉ có IPv6",
-                Family::V4 => "Đo tên miền qua IPv4",
-                Family::V6 => "Đo tên miền qua IPv6",
-                Family::Both => "Thêm hai đích, một qua IPv4 và một qua IPv6, để so sánh",
+                Family::Auto => tr!(
+                    "Tên miền có cả hai loại địa chỉ thì đo qua IPv4, trừ khi mạng này chỉ có IPv6",
+                    "A domain name with both kinds of address is measured over IPv4, unless this network only has IPv6"
+                ),
+                Family::V4 => tr!("Đo tên miền qua IPv4", "Measure domain names over IPv4"),
+                Family::V6 => tr!("Đo tên miền qua IPv6", "Measure domain names over IPv6"),
+                Family::Both => tr!(
+                    "Thêm hai đích, một qua IPv4 và một qua IPv6, để so sánh",
+                    "Add two targets, one over IPv4 and one over IPv6, to compare"
+                ),
             });
         }
     });
     for host in &state.adding {
-        ui.label(RichText::new(format!("Đang tìm địa chỉ của {host}…")).small().weak());
+        ui.label(RichText::new(trf!("Đang tìm địa chỉ của {host}…", "Looking up {host}…")).small().weak());
     }
     if let Some(error) = &state.add_error {
         problem(ui, error);
@@ -147,7 +154,8 @@ fn row(ui: &mut Ui, target: &Target, is_selected: bool, now: Millis) -> Response
     let latency = target.recent.back().filter(|_| !matches!(health, Health::Starting)).and_then(|round| round.destination_rtt());
     let latency = latency.map_or("–".into(), |us| format!("{} ms", format::ms(us)));
     let changes = target.routes.iter().filter(|route| !route.baseline).count();
-    let label = format!("{}, {status}, {latency}, {changes} lần đổi đường", target.row.name());
+    let label =
+        trf!("{}, {status}, {latency}, {changes} lần đổi đường", "{}, {status}, {latency}, route changes: {changes}", target.row.name());
     response.widget_info(|| WidgetInfo::selected(Role::ListItem, true, is_selected, &label));
 
     let painter = ui.painter_at(rect);
@@ -182,7 +190,7 @@ fn row(ui: &mut Ui, target: &Target, is_selected: bool, now: Millis) -> Response
         ui.label(RichText::new(target.row.name()).strong());
         ui.label(status);
         if changes > 0 {
-            ui.label(format!("{changes} lần đổi đường đã ghi lại"));
+            ui.label(trf!("{changes} lần đổi đường đã ghi lại", "Route changes recorded: {changes}"));
         }
     })
 }

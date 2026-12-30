@@ -3,6 +3,7 @@
 use super::theme::{SMALL, bold};
 use crate::alert::Rules;
 use crate::stats::HopStats;
+use crate::tr;
 use egui::{Color32, Rect, Response, Role, Sense, Ui, WidgetInfo, vec2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,10 +23,10 @@ impl Grade {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Good => "Tốt",
-            Self::Watch => "Cần chú ý",
-            Self::Poor => "Kém",
-            Self::Silent => "Không phản hồi",
+            Self::Good => tr!("Tốt", "Good"),
+            Self::Watch => tr!("Cần chú ý", "Watch"),
+            Self::Poor => tr!("Kém", "Poor"),
+            Self::Silent => tr!("Không phản hồi", "No reply"),
         }
     }
 

@@ -14,6 +14,7 @@ use crate::model::Millis;
 use crate::monitor::{Monitor, State, Target};
 use crate::route::Route;
 use crate::stats::Bucket;
+use crate::{tr, trf};
 use egui::{Align, Button, CentralPanel, Frame, Label, Layout, Margin, RichText, Role, Sense, Ui, WidgetInfo, vec2};
 use std::ops::{Range, RangeInclusive};
 
@@ -151,16 +152,18 @@ impl Board {
     /// Trả về `true` khi nút xuất hình được bấm.
     fn header(&mut self, ui: &mut Ui) -> bool {
         ui.horizontal(|ui| {
-            ui.heading("So sánh đồ thị");
+            ui.heading(tr!("So sánh đồ thị", "Compare graphs"));
             ui.add_space(12.0);
-            ui.label("Số đồ thị");
+            ui.label(tr!("Số đồ thị", "Graphs"));
             ui.spacing_mut().item_spacing.x = 2.0;
             for count in COUNTS {
                 let button = ui.selectable_value(&mut self.count, count, count.to_string());
-                button.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, self.count == count, format!("{count} đồ thị")));
+                button.widget_info(|| {
+                    WidgetInfo::selected(Role::RadioButton, true, self.count == count, trf!("{count} đồ thị", "{count} graphs"))
+                });
             }
             let some = self.panels[..self.count].iter().any(|panel| panel.target.is_some());
-            let button = |ui: &mut Ui| ui.add_enabled(some, Button::new("Xuất báo cáo")).clicked();
+            let button = |ui: &mut Ui| ui.add_enabled(some, Button::new(tr!("Xuất báo cáo", "Export report"))).clicked();
             ui.with_layout(Layout::right_to_left(Align::Center), button).inner
         })
         .inner
@@ -205,7 +208,7 @@ impl<'a> Shown<'a> {
     }
 
     fn strip(&self, index: usize, panel: &Panel, range: &Range<Millis>) -> Strip<'_> {
-        let subject = self.route.map_or("đích".into(), |route| panel.subject.name(route));
+        let subject = self.route.map_or(tr!("đích", "target").into(), |route| panel.subject.name(route));
         let blank = Window { target: 0, from: range.start, to: range.end, buckets: 1, stats_from: range.start };
         let (window, buckets, coarsest) = match &self.span {
             Some(Ok(span)) => (span.window, panel.subject.buckets(&span.series), span.coarsest),
@@ -213,7 +216,7 @@ impl<'a> Shown<'a> {
         };
         Strip {
             key: index,
-            name: self.target.map_or("trống".into(), |target| format!("{}, {subject}", target.row.name())),
+            name: self.target.map_or(tr!("trống", "empty").into(), |target| format!("{}, {subject}", target.row.name())),
             window,
             buckets,
             interval: self.target.map_or(1000, |target| Millis::from(target.row.interval_ms)).max(coarsest),
@@ -228,7 +231,7 @@ fn title(ui: &mut Ui, panel: &mut Panel, shown: &Shown, strip: &Strip, state: &S
     let ordinal = strip.key + 1;
     let switch = |ui: &mut Ui| {
         if shown.target.is_some() {
-            graph::changes_switch(ui, &format!("đồ thị {ordinal}"), &mut panel.shows_changes);
+            graph::changes_switch(ui, &trf!("đồ thị {ordinal}", "graph {ordinal}"), &mut panel.shows_changes);
         }
     };
     let mut chosen = None;
@@ -240,8 +243,8 @@ fn title(ui: &mut Ui, panel: &mut Panel, shown: &Shown, strip: &Strip, state: &S
             health.paint(ui.painter(), spot.center(), palette(ui));
             response.on_hover_text(status);
         }
-        let host = shown.target.map_or("Chọn đích…".into(), |target| target.row.name());
-        let picked = graph::menu(ui, &host, &format!("Đồ thị {ordinal} vẽ đích: {host}"), |ui| {
+        let host = shown.target.map_or(tr!("Chọn đích…", "Choose a target…").into(), |target| target.row.name());
+        let picked = graph::menu(ui, &host, &trf!("Đồ thị {ordinal} vẽ đích: {host}", "Graph {ordinal} target: {host}"), |ui| {
             let mut picked = None;
             for target in &state.targets {
                 let row = &target.row;
@@ -257,21 +260,22 @@ fn title(ui: &mut Ui, panel: &mut Panel, shown: &Shown, strip: &Strip, state: &S
             return graph::note(
                 ui,
                 if shown.target.is_some() {
-                    "Đích này chưa có số đo"
+                    tr!("Đích này chưa có số đo", "This target has no measurements yet")
                 } else {
-                    "Thêm đích ở cột bên trái, rồi chọn ở đây"
+                    tr!("Thêm đích ở cột bên trái, rồi chọn ở đây", "Add a target in the left column, then choose it here")
                 },
             );
         };
         let hop = capitalized(&panel.subject.name(route));
         let list = |ui: &mut Ui| graph::hops(ui, route, &state.names, panel.subject, |_| false);
-        if let Some(subject) = graph::menu(ui, &hop, &format!("Đồ thị {ordinal} vẽ hop: {hop}"), list).flatten() {
+        if let Some(subject) = graph::menu(ui, &hop, &trf!("Đồ thị {ordinal} vẽ hop: {hop}", "Graph {ordinal} hop: {hop}"), list).flatten()
+        {
             panel.subject = subject;
         }
         match &shown.span {
             Some(Ok(_)) => summary(ui, strip.buckets),
-            Some(Err(error)) => graph::note(ui, &format!("Không đọc được lịch sử: {error}")),
-            None => graph::note(ui, "Đang đọc lịch sử…"),
+            Some(Err(error)) => graph::note(ui, &trf!("Không đọc được lịch sử: {error}", "Cannot read the history: {error}")),
+            None => graph::note(ui, tr!("Đang đọc lịch sử…", "Reading the history…")),
         }
     });
     if let Some(id) = chosen {
@@ -283,15 +287,16 @@ fn title(ui: &mut Ui, panel: &mut Panel, shown: &Shown, strip: &Strip, state: &S
 fn summary(ui: &mut Ui, buckets: &[Bucket]) {
     let total = Bucket::total(buckets);
     if total.sent == 0 {
-        return graph::note(ui, "Chưa có số đo trong khoảng này");
+        return graph::note(ui, tr!("Chưa có số đo trong khoảng này", "No measurements in this period yet"));
     }
     let loss = format::percent(total.lost as f32 / total.sent as f32);
     let Some(average) = total.avg_us() else {
-        return graph::note(ui, &format!("Không trả lời lần nào trong {} lần đo", format::count(total.sent)));
+        return graph::note(ui, &trf!("Không trả lời lần nào trong {} lần đo", "No reply in {} probes", format::count(total.sent)));
     };
-    let text = format!("Trung bình {} ms, mất gói {loss}", format::ms(average));
+    let text = trf!("Trung bình {} ms, mất gói {loss}", "Average {} ms, packet loss {loss}", format::ms(average));
     let (least, most, times) = (format::ms(total.min_us), format::ms(total.max_us), format::count(total.sent));
-    let hint = format!("Thấp nhất {least} ms, cao nhất {most} ms, trong {times} lần đo");
+    let hint =
+        trf!("Thấp nhất {least} ms, cao nhất {most} ms, trong {times} lần đo", "Lowest {least} ms, highest {most} ms, over {times} probes");
     ui.add(Label::new(RichText::new(text).small()).truncate()).on_hover_text(hint);
 }
 

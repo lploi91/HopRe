@@ -1,5 +1,7 @@
 # HopRe
 
+Tiếng Việt | [English](README.en.md)
+
 Theo dõi traceroute tới nhiều đích cùng lúc, trên Ubuntu và Windows. Khi nhà mạng đổi đường, đường cũ và đường mới được đặt cạnh nhau, kèm độ trễ và mất gói trước và sau lúc đổi.
 
 Có sự cố thì chương trình báo lên màn hình, Zalo hoặc Telegram. Đồ thị của một giờ, một ngày hay cả tháng xuất được thành hình để gửi cho nhà mạng.
@@ -9,6 +11,15 @@ Máy chủ Linux không có màn hình thì dùng [`hopre-cli`](#chạy-trên-m�
 Trước bản 0.7.0, chương trình mang tên khác. HopRe tự dọn lịch sử đo và cài đặt của bản cũ sang trong lần mở đầu tiên. Hãy đóng bản cũ trước, và từ đó đừng mở lại nó, vì nó sẽ bắt đầu một lịch sử trống.
 
 ![Màn hình chính](docs/man-hinh.png)
+
+## Đổi sang tiếng Anh
+
+Lúc đầu HopRe nói tiếng Việt. Đổi lúc nào cũng được, lịch sử vẫn giữ nguyên và lựa chọn được nhớ cho lần sau.
+
+- **Bản có màn hình:** bấm **English** ở cuối cột bên trái, đổi ngay tức thì.
+- **Trên máy chủ:** cài bằng `sudo ./install.sh --lang en`, hoặc gõ `hopre-cli lang en` lúc nào cũng được.
+
+Tin gửi qua Zalo và Telegram, báo cáo HTML và hình xuất ra đều theo tiếng đã chọn. Muốn riêng một báo cáo bằng tiếng khác thì chọn ở **Tiếng của báo cáo** trong cửa sổ xuất, hoặc thêm `--lang en` vào `hopre-cli report`.
 
 ## Chạy trên Windows
 
@@ -61,12 +72,12 @@ Muốn mở từ menu ứng dụng thì chạy `scripts/install.sh`. Kịch bả
 
 | `uname -m` hiện | Gói |
 |---|---|
-| `x86_64` | `hopre-cli-0.8.0-linux-x86_64.tar.gz` |
-| `aarch64` | `hopre-cli-0.8.0-linux-aarch64.tar.gz` |
+| `x86_64` | `hopre-cli-0.9.0-linux-x86_64.tar.gz` |
+| `aarch64` | `hopre-cli-0.9.0-linux-aarch64.tar.gz` |
 
 ```bash
-tar xzf hopre-cli-0.8.0-linux-x86_64.tar.gz
-cd hopre-cli-0.8.0-linux-x86_64
+tar xzf hopre-cli-0.9.0-linux-x86_64.tar.gz
+cd hopre-cli-0.9.0-linux-x86_64
 sudo ./install.sh
 ```
 
@@ -81,6 +92,7 @@ hopre-cli alert vnexpress.net slow 100  # báo khi độ trễ quá 100 ms
 hopre-cli alert vnexpress.net tcp:443   # canh một cổng
 hopre-cli bot link zalo                 # gửi cảnh báo qua Zalo, hoặc telegram
 hopre-cli report --day --ago 1          # báo cáo HTML của hôm qua; thêm --csv để lấy bảng số
+hopre-cli lang en                       # đổi sang tiếng Anh; lang vi để đổi lại
 hopre-cli help                          # mọi lệnh
 ```
 
@@ -88,7 +100,7 @@ hopre-cli help                          # mọi lệnh
 - Báo cáo được lưu vào thư mục đang đứng, thuộc về người gõ lệnh.
 - Dịch vụ chạy bằng tài khoản riêng `hopre`, không phải root. Nếu hệ điều hành chưa cho tài khoản đó gửi ping, trình cài thêm nhóm `hopre` vào `net.ipv4.ping_group_range`, ghi ở `/etc/sysctl.d/60-hopre.conf`.
 - Lịch sử và mã bot nằm ở `/var/lib/hopre`. Không dùng chung với bản có màn hình.
-- Nâng cấp: giải nén gói mới rồi chạy lại `sudo ./install.sh`. Gỡ: `sudo ./install.sh --remove`, lịch sử vẫn được giữ lại.
+- Nâng cấp: giải nén gói mới rồi chạy lại `sudo ./install.sh`, tiếng đã chọn vẫn giữ nguyên. Gỡ: `sudo ./install.sh --remove`, lịch sử vẫn được giữ lại.
 - Dịch vụ không chạy thì xem lý do bằng `sudo journalctl -u hopre`, trên Alpine là `sudo cat /var/log/hopre.log`.
 - Không cài cũng chạy được: `./hopre-cli run` ở một terminal, gõ lệnh ở terminal khác. Dữ liệu khi đó ở `~/.local/share/hopre-cli`.
 - Gửi cảnh báo cần gói `ca-certificates`. Hầu hết các bản Linux có sẵn gói này.
@@ -168,7 +180,7 @@ Nút **Xuất báo cáo** có ở trang của từng đích, ở trang so sánh,
 | Trang HTML | Kết luận mất gói từ hop nào, đồ thị rê chuột xem được số, bảng hop, từng lần đổi đường và sự cố | Gửi nhà mạng, in ra. Một tệp duy nhất, mở không cần mạng |
 | Bảng số CSV | Từng số đo của mọi hop, mỗi đích một tệp | Tự tính toán bằng Excel hoặc công cụ khác |
 
-Cột trong tệp CSV: `time`, `host`, `hop`, `address`, `rtt_ms`, `lost`, `sent`, `min_ms`, `max_ms`. Hop `dich` là chính đích. Mỗi dòng là một lần đo (`sent` là 1). Khoảng dài quá 1.048.575 dòng, là mức Excel mở được, thì mỗi dòng là một phút: `rtt_ms` là trung bình, `lost` là số gói mất. Số đo cũ hơn 7 ngày cũng chỉ còn theo phút. Khoảng nhiều tháng vẫn có thể vượt mức đó, khi ấy nên xuất từng tháng.
+Cột trong tệp CSV: `time`, `host`, `hop`, `address`, `rtt_ms`, `lost`, `sent`, `min_ms`, `max_ms`. Hop `dich` là chính đích, viết như vậy ở cả hai thứ tiếng. Mỗi dòng là một lần đo (`sent` là 1). Khoảng dài quá 1.048.575 dòng, là mức Excel mở được, thì mỗi dòng là một phút: `rtt_ms` là trung bình, `lost` là số gói mất. Số đo cũ hơn 7 ngày cũng chỉ còn theo phút. Khoảng nhiều tháng vẫn có thể vượt mức đó, khi ấy nên xuất từng tháng.
 
 Số trong CSV dùng dấu chấm thập phân. Nếu Excel trên máy dùng dấu phẩy thì mở bằng **Data > From Text/CSV** và chọn kiểu *English (United States)*, kẻo số bị hiểu sai.
 
@@ -224,7 +236,7 @@ Làm như Zalo, nhưng tạo bot bằng cách nhắn `/newbot` cho *@BotFather*.
 - Đo IPv6 cần nhà mạng và router đã bật IPv6. Chưa có thì đích đó báo là máy không có đường ra IPv6, các đích IPv4 không bị ảnh hưởng.
 - Trên Windows, phần đo IPv6 chưa chạy thử được lần nào, vì Wine không có hàm gửi ping IPv6.
 - Bản 0.5.0 đổi cách ghi lịch sử. Đã mở bằng bản này thì các bản cũ hơn không đọc được lịch sử nữa.
-- `hopre-cli` đã được cài và chạy thử trong máy ảo Debian 12, Ubuntu 16.04, CentOS 7, Rocky Linux 9, Fedora 45, openSUSE Leap 15.6, Arch và Alpine 3.22. Bản cho chip ARM mới được thử trên Alpine giả lập, chưa thử trên máy ARM thật.
+- `hopre-cli` 0.8.0 đã được cài và chạy thử trong máy ảo Debian 12, Ubuntu 16.04, CentOS 7, Rocky Linux 9, Fedora 45, openSUSE Leap 15.6, Arch và Alpine 3.22. Bản cho chip ARM mới được thử trên Alpine giả lập, chưa thử trên máy ARM thật.
 - Bản Windows mới được thử bằng Wine trên Ubuntu, chưa thử trên máy Windows thật.
 - Dữ liệu chỉ nằm trên máy đang chạy: `~/.local/share/hopre` trên Ubuntu, `%LOCALAPPDATA%\hopre` trên Windows. Số đo chi tiết giữ 7 ngày, khoảng 30 MB mỗi đích nếu đo 2,5 giây một lần, đích IPv6 thì khoảng gấp đôi. Bản tóm tắt từng phút giữ 13 tháng, khoảng 6 MB mỗi đích mỗi tháng. Các lần đổi đường được giữ cho tới khi xoá đích.
 - Nhật ký cảnh báo giữ 13 tháng, trang **Cảnh báo** hiện 500 sự việc gần nhất.
@@ -238,12 +250,12 @@ Chỉ theo dõi máy của bạn, máy bạn được phép theo dõi, hoặc d�
 
 ```bash
 cargo test                # tất cả, khoảng 20 giây sau khi biên dịch
-cargo test --lib --no-default-features --features cli    # riêng phần của hopre-cli
+cargo test --no-default-features --features cli --lib --test cli    # riêng phần của hopre-cli
 cargo test --test lab     # đổi đường, router chết, rút dây và cổng hỏng, bằng gói tin thật trong mạng ảo
 PICTURES=/tmp cargo test --test ui pictures -- --ignored    # dựng ảnh mọi trang để xem bằng mắt, hơn một phút
 ```
 
-Chỉ cần ảnh của vài trang thì thêm `PAGES`, ví dụ `PAGES=so-sanh,xuat`. Các trang có sẵn: `chinh`, `tong-quan`, `so-sanh`, `nho`, `xuat`, `canh-bao`, `noi-bot`, `loi`, `ipv6`.
+Ảnh bản tiếng Anh thì thay `pictures` bằng `english_pictures`. Chỉ cần ảnh của vài trang thì thêm `PAGES`, ví dụ `PAGES=so-sanh,xuat`. Các trang có sẵn: `chinh`, `tong-quan`, `so-sanh`, `nho`, `xuat`, `canh-bao`, `noi-bot`, `loi`, `ipv6`.
 
 Kiểm thử bản Windows ngay trên Ubuntu, cần cài Wine:
 
@@ -253,6 +265,7 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine cargo test --lib --target x86_64-
 
 | Thư mục | Nội dung |
 |---|---|
+| `src/lang.rs` | Hai thứ tiếng. Mỗi câu viết cả hai cách cạnh nhau, ngay chỗ dùng nó |
 | `src/net` | Gửi và nhận gói tin, lịch đo theo vòng, thử cổng, tìm tên máy. Phần riêng của từng hệ điều hành nằm trong `socket/` |
 | `src/route` | Phát hiện đổi đường, căn hai đường để so sánh |
 | `src/alert` | Các quy tắc cảnh báo |

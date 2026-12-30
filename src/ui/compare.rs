@@ -10,6 +10,7 @@ use crate::monitor::Target;
 use crate::route::diff::{Row, RowKind, align, difference};
 use crate::stats::HopStats;
 use crate::store::RouteRow;
+use crate::{tr, trf};
 use egui::epaint::CubicBezierShape;
 use egui::{
     Align2, CentralPanel, Color32, Frame, Margin, Painter, Panel, Pos2, Rangef, Rect, RichText, Role, ScrollArea, Sense, Stroke, Ui,
@@ -28,7 +29,10 @@ pub enum Choice {
 pub fn list(ui: &mut Ui, target: &Target, pick: Option<Pick>, now: Millis) -> Option<Choice> {
     let mut choice = None;
     let two_times = matches!(pick, Some(Pick::Times(..)));
-    if ui.add_sized([ui.available_width(), 28.0], egui::Button::new("So sánh hai thời điểm").selected(two_times)).clicked() {
+    if ui
+        .add_sized([ui.available_width(), 28.0], egui::Button::new(tr!("So sánh hai thời điểm", "Compare two moments")).selected(two_times))
+        .clicked()
+    {
         choice = Some(Choice::TwoTimes);
     }
     let pairs: Vec<&[RouteRow]> = target.routes.windows(2).filter(|pair| !pair[1].baseline).rev().collect();
@@ -50,7 +54,9 @@ fn change(ui: &mut Ui, old: &RouteRow, new: &RouteRow, is_picked: bool, now: Mil
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
     let at = format::moment(new.first, now);
     let what = difference(&old.route, &new.route, &align(&old.route, &new.route));
-    response.widget_info(|| WidgetInfo::selected(Role::ListItem, true, is_picked, format!("Đổi đường lúc {at}. {what}")));
+    response.widget_info(|| {
+        WidgetInfo::selected(Role::ListItem, true, is_picked, trf!("Đổi đường lúc {at}. {what}", "Route change {at}. {what}"))
+    });
     let painter = ui.painter_at(rect);
     draw::backdrop(&painter, &response, is_picked, palette);
     draw::diamond(&painter, pos2(rect.left() + 14.0, rect.top() + 14.0), 5.5, palette.detour, Stroke::NONE);
@@ -70,8 +76,8 @@ const APART: f32 = 17.0;
 /// Tên gọi hai bên, dạng ngắn và dạng dài.
 fn sides(pick: Pick) -> [(&'static str, &'static str); 2] {
     match pick {
-        Pick::Change(_) => [("trước", "đường trước"), ("sau", "đường sau")],
-        Pick::Times(..) => [("A", "mốc A"), ("B", "mốc B")],
+        Pick::Change(_) => tr!([("trước", "đường trước"), ("sau", "đường sau")], [("before", "the old route"), ("after", "the new route")]),
+        Pick::Times(..) => tr!([("A", "mốc A"), ("B", "mốc B")], [("A", "point A"), ("B", "point B")]),
     }
 }
 
@@ -130,7 +136,9 @@ pub fn table(ui: &mut Ui, comparison: &Comparison, names: &Names, pick: Pick, no
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
         ui.label(RichText::new(format!("{}.", difference(&a.route, &b.route, rows))).font(bold(BODY)));
-        ui.label(effect(comparison).unwrap_or_else(|| "Chưa đủ số đo ở cả hai phía để so sánh độ trễ.".into()));
+        ui.label(effect(comparison).unwrap_or_else(|| {
+            tr!("Chưa đủ số đo ở cả hai phía để so sánh độ trễ.", "Not enough measurements on both sides to compare latency.").into()
+        }));
     });
     ScrollArea::horizontal().id_salt("cả bảng so sánh").auto_shrink(false).show(ui, |ui| {
         let addresses = [a, b].into_iter().flat_map(|side| side.route.hops.iter().filter_map(|hop| hop.addr));
@@ -164,7 +172,11 @@ fn height(row: &Row, Comparison { a, b, .. }: &Comparison, names: &Names) -> f32
 }
 
 fn measured(side: &Side) -> String {
-    if side.stats.is_empty() { "không có số đo".into() } else { format!("tính trong {}", format::duration(side.to - side.from)) }
+    if side.stats.is_empty() {
+        tr!("không có số đo", "no measurements").into()
+    } else {
+        trf!("tính trong {}", "over {}", format::duration(side.to - side.from))
+    }
 }
 
 fn header(ui: &mut Ui, columns: &Columns, comparison: &Comparison, pick: Pick, now: Millis, palette: &Palette) {
@@ -173,10 +185,13 @@ fn header(ui: &mut Ui, columns: &Columns, comparison: &Comparison, pick: Pick, n
     let upper = |x: Rangef| Rect::from_x_y_ranges(x, rect.top()..=rect.top() + 19.0);
     let lower = |x: Rangef| Rect::from_x_y_ranges(x, rect.top() + 18.0..=rect.bottom() - 2.0);
     let (old, new) = match pick {
-        Pick::Change(_) => {
-            (format!("Trước {}", format::moment(comparison.b.from, now)), format!("Từ {}", format::moment(comparison.b.from, now)))
+        Pick::Change(_) => (
+            trf!("Trước {}", "Before {}", format::moment(comparison.b.from, now)),
+            trf!("Từ {}", "From {}", format::moment(comparison.b.from, now)),
+        ),
+        Pick::Times(a, b) => {
+            (trf!("Mốc A, {}", "Point A, {}", format::moment(a, now)), trf!("Mốc B, {}", "Point B, {}", format::moment(b, now)))
         }
-        Pick::Times(a, b) => (format!("Mốc A, {}", format::moment(a, now)), format!("Mốc B, {}", format::moment(b, now))),
     };
     let left = Rangef::new(columns.old_addr.min, columns.old_hop.max);
     let right = Rangef::new(columns.new_hop.min, columns.new_addr.max);
@@ -184,7 +199,7 @@ fn header(ui: &mut Ui, columns: &Columns, comparison: &Comparison, pick: Pick, n
     draw::text(&painter, lower(left), Align2::RIGHT_CENTER, measured(&comparison.a), regular(SMALL), palette.muted);
     draw::text(&painter, upper(right), Align2::LEFT_CENTER, new, bold(BODY), palette.ink);
     draw::text(&painter, lower(right), Align2::LEFT_CENTER, measured(&comparison.b), regular(SMALL), palette.muted);
-    for (title, both) in [("Mất gói", columns.loss), ("Trung bình (ms)", columns.average)] {
+    for (title, both) in [(tr!("Mất gói", "Packet loss"), columns.loss), (tr!("Trung bình (ms)", "Average (ms)"), columns.average)] {
         draw::text(&painter, upper(Rangef::new(both[0].min, both[1].max)), Align2::RIGHT_CENTER, title, regular(SMALL), palette.ink);
         for (column, (side, _)) in both.into_iter().zip(sides(pick)) {
             draw::text(&painter, lower(column), Align2::RIGHT_CENTER, side, regular(SMALL), palette.muted);
@@ -264,7 +279,7 @@ fn paint(painter: &Painter, rect: Rect, columns: &Columns, row: &Row, comparison
         [(a, row.old, columns.old_hop, old_addr, Align2::RIGHT_CENTER), (b, row.new, columns.new_hop, new_addr, Align2::LEFT_CENTER)]
     {
         let Some(hop) = hop else { continue };
-        let address = side.route.addr(hop).map_or("không trả lời".to_owned(), |addr| addr.to_string());
+        let address = side.route.addr(hop).map_or(tr!("không trả lời", "no reply").to_owned(), |addr| addr.to_string());
         draw::text(painter, cell(number), align, (hop + 1).to_string(), regular(BODY), strong);
         draw::address(painter, cell(addr), align, &address, regular(BODY), strong);
         if let Some(name) = hops::name(names, side.route.addr(hop)).filter(|_| split) {
@@ -306,16 +321,16 @@ fn describe(row: &Row, Comparison { a, b, .. }: &Comparison, names: &Names, pick
             Some(addr) => {
                 format!("hop {}, {addr}{}", hop + 1, hops::name(names, Some(addr)).map_or(String::new(), |name| format!(", {name}")))
             }
-            None => format!("hop {}, không trả lời", hop + 1),
+            None => trf!("hop {}, không trả lời", "hop {}, no reply", hop + 1),
         },
-        None => "không có".into(),
+        None => tr!("không có", "none").into(),
     };
     let kind = match row.kind {
-        RowKind::Same => "Giống",
-        RowKind::Changed => "Khác",
-        RowKind::Added => "Thêm",
-        RowKind::Removed => "Bớt",
-        RowKind::Unknown => "Không rõ",
+        RowKind::Same => tr!("Giống", "Same"),
+        RowKind::Changed => tr!("Khác", "Different"),
+        RowKind::Added => tr!("Thêm", "Added"),
+        RowKind::Removed => tr!("Bớt", "Removed"),
+        RowKind::Unknown => tr!("Không rõ", "Unknown"),
     };
     let [(_, before), (_, after)] = sides(pick);
     format!("{}: {}. {}: {}. {kind}", capitalized(before), side(a, row.old), capitalized(after), side(b, row.new))
@@ -324,21 +339,25 @@ fn describe(row: &Row, Comparison { a, b, .. }: &Comparison, names: &Names, pick
 fn details(ui: &mut Ui, row: &Row, Comparison { a, b, .. }: &Comparison, names: &Names, pick: Pick) {
     let [(_, before), (_, after)] = sides(pick);
     ui.label(RichText::new(match row.kind {
-        RowKind::Same => "Router này có ở cả hai đường.".into(),
-        RowKind::Changed => "Router ở chỗ này đã bị thay bằng router khác.".into(),
-        RowKind::Added => format!("Router này chỉ có ở {after}."),
-        RowKind::Removed => format!("Router này chỉ có ở {before}."),
-        RowKind::Unknown => "Có bên không trả lời, nên không biết router có đổi hay không.".into(),
+        RowKind::Same => tr!("Router này có ở cả hai đường.", "This router is on both routes.").into(),
+        RowKind::Changed => tr!("Router ở chỗ này đã bị thay bằng router khác.", "The router here was replaced by another one.").into(),
+        RowKind::Added => trf!("Router này chỉ có ở {after}.", "This router is only on {after}."),
+        RowKind::Removed => trf!("Router này chỉ có ở {before}.", "This router is only on {before}."),
+        RowKind::Unknown => tr!(
+            "Có bên không trả lời, nên không biết router có đổi hay không.",
+            "One side did not answer, so it is unknown whether the router changed."
+        )
+        .into(),
     }));
     for (title, side, hop) in [(before, a, row.old), (after, b, row.new)] {
         let Some(number) = hop else { continue };
         let Some(addr) = side.route.addr(number) else { continue };
         let name = hops::name(names, Some(addr)).map_or(addr.to_string(), |name| format!("{name} ({addr})"));
         ui.label(RichText::new(format!("{}: hop {}, {name}", capitalized(title), number + 1)).strong());
-        ui.label(format!("Mất gói {}, độ trễ trung bình {} ms", loss(side, hop), average(side, hop)));
+        ui.label(trf!("Mất gói {}, độ trễ trung bình {} ms", "Packet loss {}, average latency {} ms", loss(side, hop), average(side, hop)));
         let others: Vec<_> = side.route.hops[number].others.iter().map(IpAddr::to_string).collect();
         if !others.is_empty() {
-            ui.label(format!("Chia tải với {}", others.join(", ")));
+            ui.label(trf!("Chia tải với {}", "Shares the load with {}", others.join(", ")));
         }
     }
 }

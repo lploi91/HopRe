@@ -11,6 +11,7 @@ use crate::model::Millis;
 use crate::monitor::{State, Target};
 use crate::report::{self, Ending, Outage};
 use crate::stats::Bucket;
+use crate::{tr, trf};
 use egui::text::LayoutJob;
 use egui::{Align, Frame, Grid, Label, Layout, Rect, RichText, Sense, Stroke, TextFormat, Ui, pos2, vec2};
 use std::ops::Range;
@@ -99,7 +100,7 @@ impl Sheet {
             sheet.graphs.push(Graph {
                 owner,
                 subject: *subject,
-                name: route.map_or("đích".into(), |route| subject.name(route)),
+                name: route.map_or(tr!("đích", "target").into(), |route| subject.name(route)),
                 detail: route.map_or(String::new(), |route| subject.detail(route, &state.names)),
                 window: reading.span.window,
                 buckets: subject.buckets(&reading.span.series).to_vec(),
@@ -134,7 +135,7 @@ impl Sheet {
     fn name(&self) -> String {
         match &self.targets[..] {
             [only] => only.host.clone(),
-            _ => format!("So sánh {} đồ thị", self.graphs.len()),
+            _ => trf!("So sánh {} đồ thị", "Comparison of {} graphs", self.graphs.len()),
         }
     }
 }
@@ -172,7 +173,7 @@ fn header(ui: &mut Ui, sheet: &Sheet) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(report::title(&sheet.range)).font(bold(17.0)));
         if sheet.range.end - sheet.now >= format::MINUTE {
-            ui.label(RichText::new(format!("Số đo tới {}", format::exact(sheet.now))).weak());
+            ui.label(RichText::new(trf!("Số đo tới {}", "Measured until {}", format::exact(sheet.now))).weak());
         }
     });
 }
@@ -234,17 +235,22 @@ fn figures(palette: &Palette, total: &Bucket) -> LayoutJob {
         line.append(text, 0.0, TextFormat::simple(font, color));
     };
     if total.sent == 0 {
-        write("Không có số đo trong khoảng này", false);
+        write(tr!("Không có số đo trong khoảng này", "No measurements in this period"), false);
         return line;
     }
     if let Some(average) = total.avg_us() {
-        for (name, us) in [("Thấp nhất ", total.min_us), ("Trung bình ", average), ("Cao nhất ", total.max_us)] {
+        let figures = [
+            (tr!("Thấp nhất ", "Lowest "), total.min_us, "    "),
+            (tr!("Trung bình ", "Average "), average, "    "),
+            (tr!("Cao nhất ", "Highest "), total.max_us, " ms    "),
+        ];
+        for (name, us, after) in figures {
             write(name, false);
             write(&format::ms(us), true);
-            write(if us == total.max_us && name.starts_with("Cao") { " ms    " } else { "    " }, false);
+            write(after, false);
         }
     }
-    write("Mất gói ", false);
+    write(tr!("Mất gói ", "Packet loss "), false);
     write(&format::percent(total.lost as f32 / total.sent as f32), true);
     line
 }
@@ -259,18 +265,23 @@ fn legend(ui: &mut Ui) {
         ui.add_space(14.0);
     };
     ui.horizontal(|ui| {
-        entry(ui, "Độ trễ trung bình", &|ui, key| {
+        entry(ui, tr!("Độ trễ trung bình", "Average latency"), &|ui, key| {
             _ = ui.painter().hline(key.x_range(), key.center().y, Stroke::new(2.0, palette.latency));
         });
-        entry(ui, "Từ thấp nhất tới cao nhất", &|ui, key| {
+        entry(ui, tr!("Từ thấp nhất tới cao nhất", "From lowest to highest"), &|ui, key| {
             _ = ui.painter().rect_filled(key.shrink2(vec2(0.0, 2.0)), 0.0, palette.latency.gamma_multiply(0.3));
         });
-        entry(ui, "Mất gói, vạch càng cao càng mất nhiều", &|ui, key| {
+        entry(ui, tr!("Mất gói, vạch càng cao càng mất nhiều", "Packet loss, taller bars mean more"), &|ui, key| {
             let bar = Rect::from_min_max(pos2(key.center().x - 3.0, key.top() + 2.0), pos2(key.center().x + 3.0, key.bottom()));
             _ = ui.painter().rect_filled(bar, 0.0, palette.loss);
         });
-        entry(ui, "Đổi đường", &|ui, key| draw::diamond(ui.painter(), key.center(), 5.5, palette.detour, Stroke::NONE));
-        ui.label(RichText::new("Không có cả đường lẫn vạch đỏ là lúc không đo").small());
+        entry(ui, tr!("Đổi đường", "Route change"), &|ui, key| {
+            draw::diamond(ui.painter(), key.center(), 5.5, palette.detour, Stroke::NONE)
+        });
+        ui.label(
+            RichText::new(tr!("Không có cả đường lẫn vạch đỏ là lúc không đo", "No line and no red bar means nothing was measured"))
+                .small(),
+        );
     });
 }
 
@@ -299,9 +310,15 @@ fn outages(ui: &mut Ui, facts: &Facts, most: usize, with_day: bool) {
     let outages = &facts.outages;
     let title = match (outages.len(), &facts.destination) {
         (0, total) if total.sent == 0 => return,
-        (0, total) if total.lost == total.sent => "Đích không trả lời ping, nên không biết có mất kết nối hay không".into(),
-        (0, _) => "Không mất kết nối lần nào".into(),
-        (times, _) => format!("Mất kết nối {times} lần, tổng cộng {}", format::exact_duration(report::total(outages))),
+        (0, total) if total.lost == total.sent => tr!(
+            "Đích không trả lời ping, nên không biết có mất kết nối hay không",
+            "The target does not answer pings, so outages cannot be detected"
+        )
+        .into(),
+        (0, _) => tr!("Không mất kết nối lần nào", "No outages").into(),
+        (times, _) => {
+            trf!("Mất kết nối {times} lần, tổng cộng {}", "Outages: {times}, {} in total", format::exact_duration(report::total(outages)))
+        }
     };
     ui.label(RichText::new(title).font(bold(BODY)));
     let rows = report::longest(outages, most);
@@ -312,22 +329,24 @@ fn outages(ui: &mut Ui, facts: &Facts, most: usize, with_day: bool) {
             ui.label(format!("{} – {}", format::clock(span.start, with_day), format::clock(span.end, with_day)));
             ui.label(match ending {
                 Ending::Known => length,
-                Ending::Ongoing => format!("{length}, vẫn chưa có lại"),
-                Ending::Unknown => format!("ít nhất {length}, lúc ngừng đo vẫn chưa có lại"),
+                Ending::Ongoing => trf!("{length}, vẫn chưa có lại", "{length}, still down"),
+                Ending::Unknown => {
+                    trf!("ít nhất {length}, lúc ngừng đo vẫn chưa có lại", "at least {length}, still down when monitoring stopped")
+                }
             });
             ui.end_row();
         }
     });
     if hidden > 0 {
-        ui.label(RichText::new(format!("và {hidden} lần khác, đều ngắn hơn")).weak());
+        ui.label(RichText::new(trf!("và {hidden} lần khác, đều ngắn hơn", "and {hidden} more, all shorter")).weak());
     }
 }
 
 fn route_changes(ui: &mut Ui, changes: &[(Millis, String)], measured: u32, most: usize, with_day: bool) {
     let title = match changes.len() {
         0 if measured == 0 => return,
-        0 => "Không đổi đường lần nào".into(),
-        times => format!("Đổi đường {times} lần"),
+        0 => tr!("Không đổi đường lần nào", "No route changes").into(),
+        times => trf!("Đổi đường {times} lần", "Route changes: {times}"),
     };
     ui.label(RichText::new(title).font(bold(BODY)));
     let hidden = changes.len().saturating_sub(most);
@@ -339,7 +358,7 @@ fn route_changes(ui: &mut Ui, changes: &[(Millis, String)], measured: u32, most:
         });
     }
     if hidden > 0 {
-        ui.label(RichText::new(format!("và {hidden} lần trước đó")).weak());
+        ui.label(RichText::new(trf!("và {hidden} lần trước đó", "and {hidden} earlier")).weak());
     }
 }
 
@@ -349,6 +368,7 @@ mod tests {
     use crate::alert::{EventRow, Topic};
     use crate::format::MINUTE;
     use crate::history::Span;
+    use crate::lang::testing::in_english;
     use crate::report::Unit;
     use crate::route::testing::{DEST, round, route};
     use crate::store::{RouteRow, TargetRow};
@@ -505,5 +525,28 @@ mod tests {
         let words = words(sheet(targets.collect(), &all, &readings));
         assert!(words.iter().any(|word| word == "t1, t2, t3"), "{words:#?}");
         assert_eq!(words.iter().filter(|word| *word == "Không mất kết nối lần nào").count(), 3, "mỗi đích một lần, dù có hai đồ thị");
+    }
+
+    #[test]
+    fn sheet_can_be_written_in_english() {
+        let Range { start, end } = hour();
+        let changes = [(start - MINUTE, "1 2 D"), (start + 20 * MINUTE, "1 7 8 D")];
+        let events = vec![outage(start + 30 * MINUTE, start + 32 * MINUTE + 5000)];
+        let readings = HashMap::from([(1, reading(1, start..end - MINUTE, "1 7 8 D", events)), (2, reading(2, start..end, "1 *", vec![]))]);
+        let targets = || vec![target(1, "a.vn", &changes), target(2, "b.vn", &[(start, "1")])];
+        let wanted = [(1, Subject::Destination, true), (1, Subject::Hop(2), true), (2, Subject::Destination, true)];
+        let told = in_english(&[], || {
+            let sheet = sheet(targets(), &wanted, &readings);
+            [sheet.about(), sheet.file_name(), words(sheet).join("\n")].join("\n")
+        });
+        for text in [
+            "Comparison of 3 graphs",
+            "Lowest 10.0    Average 10.0    Highest 10.0 ms    Packet loss 0%",
+            "Outages: 1, 2 min 5 s in total",
+            "Route changes: 1",
+        ] {
+            assert!(told.contains(text), "thiếu “{text}”:\n{told}");
+        }
+        assert!(!told.contains("TB") && !told.contains("Cao"), "{told}");
     }
 }

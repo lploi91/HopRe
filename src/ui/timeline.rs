@@ -6,6 +6,7 @@ use crate::format::{self, Scale};
 use crate::history::Window;
 use crate::model::Millis;
 use crate::stats::Bucket;
+use crate::{tr, trf};
 use egui::emath::GuiRounding as _;
 use egui::{
     Align, Align2, Color32, CursorIcon, Layout, Mesh, Painter, Pos2, Rangef, Rect, RichText, Role, ScrollArea, Sense, Shape, Stroke,
@@ -193,7 +194,7 @@ pub fn show(ui: &mut Ui, timeline: &Timeline, now: Millis, mut title: impl FnMut
         pointer.zip(focus)
     });
     if timeline.strips.is_empty() {
-        let text = "Chưa có đồ thị nào. Bấm vào hop ở bảng trên để thêm.";
+        let text = tr!("Chưa có đồ thị nào. Bấm vào hop ở bảng trên để thêm.", "No graphs yet. Click a hop in the table above to add one.");
         ui.place(body, egui::Label::new(RichText::new(text).weak()));
     }
 
@@ -355,7 +356,12 @@ fn diamonds(
             ui.interact(Rect::from_center_size(center, vec2(22.0, row.span())), ui.scope_id().with(("đổi đường", id)), Sense::click());
         let is_picked = picked == Some(*id);
         response.widget_info(|| {
-            WidgetInfo::selected(Role::Button, true, is_picked, format!("Vạch đổi đường lúc {}", format::moment(*at, now)))
+            WidgetInfo::selected(
+                Role::Button,
+                true,
+                is_picked,
+                trf!("Vạch đổi đường lúc {}", "Route change mark, {}", format::moment(*at, now)),
+            )
         });
         let usual = if stamp.is_some() { 6.5 } else { 5.5 };
         let radius = if is_picked || response.hovered() { usual + 1.5 } else { usual };
@@ -375,7 +381,11 @@ fn diamonds(
             free_from = free_from.max(center.x + 10.0);
         }
         draw::diamond(&painter, center, radius, palette.detour, border);
-        let hint = format!("Đổi đường lúc {}. Bấm để so sánh đường trước và sau lúc này.", format::moment(*at, now));
+        let hint = trf!(
+            "Đổi đường lúc {}. Bấm để so sánh đường trước và sau lúc này.",
+            "Route change {}. Click to compare the routes before and after.",
+            format::moment(*at, now)
+        );
         if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hint).clicked() {
             event = Some(Event::OpenChange(*id));
         }
@@ -394,7 +404,9 @@ fn marks(ui: &Ui, timeline: &Timeline, axis: Axis, ruler: Rect, now: Millis, pal
         }
         let plate = Rect::from_center_size(pos2(axis.x(at), ruler.center().y), vec2(20.0, 18.0));
         let response = ui.interact(plate.expand(4.0), ui.scope_id().with(("mốc", name)), Sense::drag());
-        response.widget_info(|| WidgetInfo::labeled(Role::Slider, true, format!("Mốc {name}, lúc {}", format::moment(at, now))));
+        response.widget_info(|| {
+            WidgetInfo::labeled(Role::Slider, true, trf!("Mốc {name}, lúc {}", "Point {name}, {}", format::moment(at, now)))
+        });
         painter.vline(plate.center().x, plate.bottom()..=ruler.bottom(), Stroke::new(1.5, palette.ink));
         let border = if response.hovered() || response.dragged() { Stroke::new(2.0, palette.latency) } else { Stroke::NONE };
         painter.rect(plate, 4.0, palette.ink, border, StrokeKind::Outside);
@@ -437,8 +449,8 @@ fn readout(ui: &Ui, timeline: &Timeline, pointer: Pos2, focus: Millis, now: Mill
 fn reading(bucket: &Bucket) -> String {
     let loss = match (bucket.lost, bucket.sent) {
         (0, _) => String::new(),
-        (lost, sent) if lost == sent => return "Mất gói".into(),
-        (lost, sent) => format!(", mất {lost}/{sent} gói"),
+        (lost, sent) if lost == sent => return tr!("Mất gói", "Packet lost").into(),
+        (lost, sent) => trf!(", mất {lost}/{sent} gói", ", lost {lost}/{sent} packets"),
     };
     let range = if bucket.max_us > bucket.min_us {
         format!(" ({}–{})", format::ms(bucket.min_us), format::ms(bucket.max_us))
@@ -450,12 +462,16 @@ fn reading(bucket: &Bucket) -> String {
 
 fn describe(strip: &Strip, axis: Axis) -> String {
     let (sent, lost) = strip.buckets.iter().fold((0, 0), |(sent, lost), bucket| (sent + bucket.sent, lost + bucket.lost));
-    let loss = if sent == 0 { "chưa có số đo".into() } else { format!("mất gói {}", format::percent(lost as f32 / sent as f32)) };
+    let loss = if sent == 0 {
+        tr!("chưa có số đo", "no measurements yet").into()
+    } else {
+        trf!("mất gói {}", "packet loss {}", format::percent(lost as f32 / sent as f32))
+    };
     let changes = match strip.shown_changes(axis).count() {
         0 => String::new(),
-        count => format!(", {count} vạch đổi đường"),
+        count => trf!(", {count} vạch đổi đường", ", route change marks: {count}"),
     };
-    format!("Đồ thị {}: {loss}{changes}", strip.name)
+    trf!("Đồ thị {}: {loss}{changes}", "Graph of {}: {loss}{changes}", strip.name)
 }
 
 #[cfg(test)]

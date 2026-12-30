@@ -3,8 +3,9 @@
 use crate::format;
 use crate::model::{HopResult, Millis, Port};
 use crate::monitor::{Delivery, Outlet, PortState, Target};
-use crate::net::port::Outcome;
+use crate::net::port::{Outcome, translated};
 use crate::send::{Channel, Service};
+use crate::{tr, trf};
 
 /// Tình trạng xét trên chừng này vòng gần nhất.
 const LATEST: usize = 20;
@@ -69,7 +70,7 @@ pub fn standing(target: &Target, now: Millis) -> (Health<'_>, String) {
     // Nhiều máy chủ chặn ping, khi đó cổng mới là thứ cho biết nó còn sống.
     let is_open = |known: &&PortState| port_health(known) == Health::Good;
     if let Some(open) = target.ports.iter().find(is_open).filter(|_| health == Health::Mute) {
-        return (Health::Good, format!("Chặn ping, {} vẫn tốt", open.port));
+        return (Health::Good, trf!("Chặn ping, {} vẫn tốt", "Ping blocked, {} still fine", open.port));
     }
     let text = health.text(now);
     (health, text)
@@ -93,25 +94,25 @@ fn is_unclear(known: &PortState) -> bool {
 /// Lần thử gần nhất của một cổng ra sao, viết sau tên cổng.
 pub fn port_words(known: &PortState) -> String {
     match (&known.latest, known.port) {
-        (None, _) => "chưa thử".into(),
-        (Some((_, Outcome::Open { rtt_us })), Port::Tcp(_)) => format!("nối được sau {} ms", format::ms(*rtt_us)),
-        (Some((_, Outcome::Open { rtt_us })), Port::Udp(_)) => format!("trả lời sau {} ms", format::ms(*rtt_us)),
-        _ if is_unclear(known) => "im lặng, không rõ có chạy không".into(),
-        (Some((_, outcome)), _) => outcome.fault(),
+        (None, _) => tr!("chưa thử", "not checked yet").into(),
+        (Some((_, Outcome::Open { rtt_us })), Port::Tcp(_)) => trf!("nối được sau {} ms", "connected in {} ms", format::ms(*rtt_us)),
+        (Some((_, Outcome::Open { rtt_us })), Port::Udp(_)) => trf!("trả lời sau {} ms", "answered in {} ms", format::ms(*rtt_us)),
+        _ if is_unclear(known) => tr!("im lặng, không rõ có chạy không", "silent, may or may not be running").into(),
+        (Some((_, outcome)), _) => translated(&outcome.fault()),
     }
 }
 
 impl Health<'_> {
     pub fn text(&self, now: Millis) -> String {
         match self {
-            Health::Paused => "Đang tạm dừng".into(),
+            Health::Paused => tr!("Đang tạm dừng", "Paused").into(),
             Health::Stuck(reason) => (*reason).to_owned(),
-            Health::Starting => "Đang đo vòng đầu tiên".into(),
-            Health::Good => "Ổn định".into(),
-            Health::Lossy { lost, sent } => format!("Mất {lost}/{sent} gói gần nhất"),
-            Health::Down { since: Some(since) } => format!("Mất kết nối {} nay", format::duration(now - since)),
-            Health::Down { since: None } => "Mất kết nối".into(),
-            Health::Mute => "Không trả lời ping".into(),
+            Health::Starting => tr!("Đang đo vòng đầu tiên", "First round in progress").into(),
+            Health::Good => tr!("Ổn định", "Stable").into(),
+            Health::Lossy { lost, sent } => trf!("Mất {lost}/{sent} gói gần nhất", "Lost {lost} of last {sent}"),
+            Health::Down { since: Some(since) } => trf!("Mất kết nối {} nay", "Down for {}", format::duration(now - since)),
+            Health::Down { since: None } => tr!("Mất kết nối", "Down").into(),
+            Health::Mute => tr!("Không trả lời ping", "No ping reply").into(),
         }
     }
 }
@@ -128,22 +129,22 @@ pub fn handle(service: Service, bot: &str) -> String {
 pub fn outlet_standing(channel: Channel, outlet: &Outlet, now: Millis) -> (bool, String) {
     let Outlet { is_on, link, waiting, latest } = outlet;
     let whom = match (channel, link) {
-        (Channel::Bot(service), Some(link)) => format!("Gửi cho {} qua {}", link.name, handle(service, &link.bot)),
-        (Channel::Bot(_), None) => return (false, "Chưa nối".into()),
-        (Channel::Desktop, _) => "Hiện ở góc màn hình".into(),
+        (Channel::Bot(service), Some(link)) => trf!("Gửi cho {} qua {}", "Sends to {} via {}", link.name, handle(service, &link.bot)),
+        (Channel::Bot(_), None) => return (false, tr!("Chưa nối", "Not connected").into()),
+        (Channel::Desktop, _) => tr!("Hiện ở góc màn hình", "Shown in the corner of the screen").into(),
     };
     match latest {
-        Some(Delivery::Trying) => (false, "Đang gửi thử…".into()),
+        Some(Delivery::Trying) => (false, tr!("Đang gửi thử…", "Sending a test…").into()),
         Some(Delivery::Failed { reason, is_final }) => {
             let rest = match (waiting, is_final) {
                 (0, _) => String::new(),
-                (_, false) => format!(" {waiting} việc đang đợi, sẽ tự gửi lại."),
-                (_, true) => format!(" {waiting} việc đang đợi."),
+                (_, false) => trf!(" {waiting} việc đang đợi, sẽ tự gửi lại.", " {waiting} waiting, will retry automatically."),
+                (_, true) => trf!(" {waiting} việc đang đợi.", " {waiting} waiting."),
             };
-            (true, format!("Chưa gửi được: {reason}.{rest}"))
+            (true, trf!("Chưa gửi được: {reason}.{rest}", "Not sent: {reason}.{rest}"))
         }
-        _ if !is_on => (false, format!("{whom}, đang tắt")),
-        Some(Delivery::Arrived(at)) => (false, format!("{whom}, tin gần nhất lúc {}", format::moment(*at, now))),
+        _ if !is_on => (false, trf!("{whom}, đang tắt", "{whom}, turned off")),
+        Some(Delivery::Arrived(at)) => (false, trf!("{whom}, tin gần nhất lúc {}", "{whom}, last message {}", format::moment(*at, now))),
         None => (false, whom),
     }
 }

@@ -8,6 +8,7 @@ use crate::format::{self, capitalized};
 use crate::health::{port_health, port_words};
 use crate::model::{Millis, Port};
 use crate::monitor::{Monitor, PortState, State, Target};
+use crate::{tr, trf};
 use egui::{
     Align, Align2, CentralPanel, Checkbox, Color32, DragValue, Frame, Key, Label, Layout, Margin, Painter, Panel, Popup,
     PopupCloseBehavior, Pos2, Rangef, Rect, RichText, Role, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
@@ -47,22 +48,28 @@ impl Alerts {
             Panel::bottom("nhật ký").frame(frame).resizable(true).default_size(size).size_range(range)
         };
         let journal = panel.show(ui, |ui| {
-            ui.label(RichText::new("Nhật ký").font(bold(BODY)));
+            ui.label(RichText::new(tr!("Nhật ký", "Log")).font(bold(BODY)));
             journal(ui, &events, now)
         });
         let body = Frame::new().fill(palette.surface).inner_margin(Margin::symmetric(16, 12));
         CentralPanel::default().frame(body).show(ui, |ui| {
-            ui.heading("Cảnh báo");
+            ui.heading(tr!("Cảnh báo", "Alerts"));
             ui.add_space(4.0);
             self.outlets.show(ui, monitor, state, now);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Báo khi").font(bold(BODY)));
-                let note = "Độ trễ là trung bình của một phút, mất gói là tỉ lệ trong 5 phút";
+                ui.label(RichText::new(tr!("Báo khi", "Alert when")).font(bold(BODY)));
+                let note = tr!(
+                    "Độ trễ là trung bình của một phút, mất gói là tỉ lệ trong 5 phút",
+                    "Latency is a one-minute average, packet loss is the rate over 5 minutes"
+                );
                 ui.add(Label::new(RichText::new(note).small().weak()).truncate());
             });
             if state.targets.is_empty() {
-                ui.label("Chưa theo dõi đích nào. Thêm đích ở cột bên trái, rồi chọn điều cần báo ở đây.");
+                ui.label(tr!(
+                    "Chưa theo dõi đích nào. Thêm đích ở cột bên trái, rồi chọn điều cần báo ở đây.",
+                    "No targets yet. Add one in the left column, then choose what to be alerted about here."
+                ));
             } else {
                 self.table(ui, monitor, state);
             }
@@ -98,10 +105,12 @@ impl Alerts {
             let layout = Layout::left_to_right(Align::Center);
             is_done |= add(&mut ui.new_child(UiBuilder::new().id_salt(x.min as i32).max_rect(place(x)).layout(layout)));
         };
-        cell(columns.down, &mut |ui| tick(ui, &mut rules.down, &format!("Báo khi {host} mất kết nối")));
-        cell(columns.route, &mut |ui| tick(ui, &mut rules.route, &format!("Báo khi {host} đổi đường")));
-        cell(columns.slow, &mut |ui| limit(ui, &mut rules.slow, ("độ trễ", "ms"), 1..=10_000, host));
-        cell(columns.loss, &mut |ui| limit(ui, &mut rules.loss, ("mất gói", "%"), 1..=99, host));
+        cell(columns.down, &mut |ui| tick(ui, &mut rules.down, &trf!("Báo khi {host} mất kết nối", "Alert when {host} is down")));
+        cell(columns.route, &mut |ui| {
+            tick(ui, &mut rules.route, &trf!("Báo khi {host} đổi đường", "Alert when the route to {host} changes"))
+        });
+        cell(columns.slow, &mut |ui| limit(ui, &mut rules.slow, (tr!("độ trễ", "latency"), "ms"), 1..=10_000, host));
+        cell(columns.loss, &mut |ui| limit(ui, &mut rules.loss, (tr!("mất gói", "packet loss"), "%"), 1..=99, host));
         if is_done {
             monitor.set_rules(id, *rules);
         }
@@ -177,12 +186,12 @@ impl Columns {
         let palette = palette(ui);
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
         let names = [
-            (self.host, "Đích"),
-            (self.down, "Mất kết nối"),
-            (self.route, "Đổi đường"),
-            (self.slow, "Độ trễ quá"),
-            (self.loss, "Mất gói quá"),
-            (self.ports, "Cổng cần canh"),
+            (self.host, tr!("Đích", "Target")),
+            (self.down, tr!("Mất kết nối", "Down")),
+            (self.route, tr!("Đổi đường", "Route")),
+            (self.slow, tr!("Độ trễ quá", "Latency over")),
+            (self.loss, tr!("Mất gói quá", "Loss over")),
+            (self.ports, tr!("Cổng cần canh", "Ports to watch")),
         ];
         for (x, name) in names {
             let place = Rect::from_x_y_ranges(x, rect.y_range());
@@ -201,11 +210,11 @@ fn tick(ui: &mut Ui, on: &mut bool, name: &str) -> bool {
 
 /// Bật tắt và sửa một mức. Trả về `true` khi đã sửa xong, không phải từng bước trong lúc đang kéo.
 fn limit(ui: &mut Ui, limit: &mut Limit, (what, unit): (&str, &str), range: RangeInclusive<u32>, host: &str) -> bool {
-    let ticked = tick(ui, &mut limit.on, &format!("Báo khi {host} {what} quá mức"));
+    let ticked = tick(ui, &mut limit.on, &trf!("Báo khi {host} {what} quá mức", "Alert when {what} of {host} is over the limit"));
     let value = DragValue::new(&mut limit.value).range(range).speed(1.0).suffix(format!(" {unit}")).update_while_editing(false);
     let field = ui.add_enabled(limit.on, value);
     field.widget_info(|| WidgetInfo {
-        label: Some(format!("Mức {what} của {host}, {unit}")),
+        label: Some(trf!("Mức {what} của {host}, {unit}", "{host} {what} limit, {unit}")),
         ..WidgetInfo::drag_value(limit.on, f64::from(limit.value))
     });
     ticked || field.drag_stopped() || field.changed() && !field.dragged()
@@ -218,14 +227,15 @@ fn chip(ui: &mut Ui, known: &PortState, host: &str) -> bool {
     let (name, words) = (known.port.to_string(), port_words(known));
     let text = ui.painter().layout_no_wrap(name.clone(), regular(BODY), palette.ink);
     let (rect, response) = ui.allocate_exact_size(vec2(text.size().x + 45.0, HEIGHT), Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("Cổng {name} của {host}: {words}")));
+    response
+        .widget_info(|| WidgetInfo::labeled(Role::Label, true, trf!("Cổng {name} của {host}: {words}", "Port {name} of {host}: {words}")));
     ui.painter().rect_filled(rect, 5.0, palette.hover);
     port_health(known).paint(ui.painter(), pos2(rect.left() + 13.0, rect.center().y), palette);
     ui.painter().galley(pos2(rect.left() + 24.0, rect.center().y - text.size().y / 2.0), text, palette.ink);
     response.on_hover_text(capitalized(&words));
 
     let close = ui.interact(rect.with_min_x(rect.right() - 22.0), ui.scope_id().with(("thôi canh", known.port)), Sense::click());
-    close.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Thôi canh {name} của {host}")));
+    close.widget_info(|| WidgetInfo::labeled(Role::Button, true, trf!("Thôi canh {name} của {host}", "Stop watching {name} of {host}")));
     if close.has_focus() {
         ui.painter().rect_stroke(close.rect, 5.0, Stroke::new(1.5, palette.latency), StrokeKind::Inside);
     }
@@ -234,7 +244,7 @@ fn chip(ui: &mut Ui, known: &PortState, host: &str) -> bool {
     for corner in [vec2(3.5, 3.5), vec2(3.5, -3.5)] {
         ui.painter().line_segment([center - corner, center + corner], Stroke::new(1.5, color));
     }
-    close.on_hover_text(format!("Thôi canh {name}")).clicked()
+    close.on_hover_text(trf!("Thôi canh {name}", "Stop watching {name}")).clicked()
 }
 
 /// Cổng đang gõ để thêm.
@@ -247,16 +257,17 @@ struct Draft {
 
 impl Draft {
     fn read(&self, target: &Target) -> Result<Port, String> {
-        let number = self.number.trim().parse::<NonZeroU16>().map_err(|_| "Số cổng từ 1 tới 65535")?.get();
+        let number =
+            self.number.trim().parse::<NonZeroU16>().map_err(|_| tr!("Số cổng từ 1 tới 65535", "A port number is from 1 to 65535"))?.get();
         let port = if self.is_udp { Port::Udp(number) } else { Port::Tcp(number) };
         let is_known = target.ports.iter().any(|known| known.port == port);
-        if is_known { Err(format!("Đang canh {port} rồi")) } else { Ok(port) }
+        if is_known { Err(trf!("Đang canh {port} rồi", "Already watching {port}")) } else { Ok(port) }
     }
 
     /// Nút thêm cổng và ô nhập của nó. Trả về cổng vừa nhập xong.
     fn show(&mut self, ui: &mut Ui, target: &Target) -> Option<Port> {
-        let button = ui.button("Thêm cổng");
-        button.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Thêm cổng cho {}", target.row.name())));
+        let button = ui.button(tr!("Thêm cổng", "Add port"));
+        button.widget_info(|| WidgetInfo::labeled(Role::Button, true, trf!("Thêm cổng cho {}", "Add a port for {}", target.row.name())));
         let is_opening = button.clicked();
         if is_opening {
             (self.number, self.problem) = (String::new(), None);
@@ -275,9 +286,9 @@ impl Draft {
                     self.problem = None;
                 }
             }
-            let number = TextEdit::singleline(&mut self.number).hint_text("Số cổng").desired_width(f32::INFINITY);
+            let number = TextEdit::singleline(&mut self.number).hint_text(tr!("Số cổng", "Port number")).desired_width(f32::INFINITY);
             let field = outlined(ui, |ui| ui.add(number));
-            field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Số cổng"));
+            field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, tr!("Số cổng", "Port number")));
             if is_opening {
                 field.request_focus();
             }
@@ -290,13 +301,16 @@ impl Draft {
             targets::problem(ui, problem);
         } else {
             let note = if self.is_udp {
-                "Cổng UDP có thể im lặng dù đang chạy. Khi đó chỉ báo được lúc máy đích từ chối."
+                tr!(
+                    "Cổng UDP có thể im lặng dù đang chạy. Khi đó chỉ báo được lúc máy đích từ chối.",
+                    "A UDP port can be silent even when it is running. In that case an alert is only possible when the target refuses."
+                )
             } else {
-                "Nối thử 10 giây một lần, rồi ngắt ngay."
+                tr!("Nối thử 10 giây một lần, rồi ngắt ngay.", "Tries to connect every 10 seconds, then disconnects at once.")
             };
             ui.label(RichText::new(note).small().weak());
         }
-        if !(ui.button("Canh cổng này").clicked() || entered) {
+        if !(ui.button(tr!("Canh cổng này", "Watch this port")).clicked() || entered) {
             return None;
         }
         let port = self.read(target).map_err(|problem| self.problem = Some(problem)).ok();
@@ -319,7 +333,13 @@ fn events(state: &State) -> Vec<(&EventRow, &Target)> {
 fn journal(ui: &mut Ui, events: &[(&EventRow, &Target)], now: Millis) -> Option<Jump> {
     const LINE: f32 = 28.0;
     if events.is_empty() {
-        ui.label(RichText::new("Chưa có sự việc nào. Lúc mất kết nối, đổi đường hay cổng hỏng sẽ được ghi lại ở đây.").weak());
+        ui.label(
+            RichText::new(tr!(
+                "Chưa có sự việc nào. Lúc mất kết nối, đổi đường hay cổng hỏng sẽ được ghi lại ở đây.",
+                "No events yet. Lost connections, route changes and failed ports will be recorded here."
+            ))
+            .weak(),
+        );
         return None;
     }
     let mut jump = None;
@@ -344,7 +364,7 @@ fn entry(ui: &mut Ui, event: &EventRow, target: &Target, height: f32, now: Milli
     let length = event.length(now);
     response.widget_info(|| {
         let length = length.as_ref().map_or(String::new(), |length| format!(", {length}"));
-        WidgetInfo::selected(Role::ListItem, true, false, format!("{what}, {host}, lúc {at}{length}"))
+        WidgetInfo::selected(Role::ListItem, true, false, trf!("{what}, {host}, lúc {at}{length}", "{what}, {host}, {at}{length}"))
     });
     let painter = ui.painter_at(rect);
     draw::backdrop(&painter, &response, false, palette);

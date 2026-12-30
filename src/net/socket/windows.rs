@@ -10,6 +10,7 @@
 
 use super::{Arrival, Stamp, Unsent};
 use crate::model::ReplyKind;
+use crate::{tr, trf};
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::io;
@@ -267,8 +268,11 @@ fn arrived_at(sent: Instant, woken: Instant, whole_ms: u32) -> Instant {
 /// Mã của hàm gửi ping trùng số với mã của Winsock nhưng khác nghĩa, nên không nhờ Windows diễn giải được.
 fn failure(code: u32) -> io::Error {
     match code {
-        IP_GENERAL_FAILURE => io::Error::other("Windows báo lỗi chung. Kiểm tra dây mạng, Wi-Fi, VPN hoặc tường lửa."),
-        IP_STATUS_BASE..IP_GENERAL_FAILURE => io::Error::other(format!("Windows báo mã lỗi {code}")),
+        IP_GENERAL_FAILURE => io::Error::other(tr!(
+            "Windows báo lỗi chung. Kiểm tra dây mạng, Wi-Fi, VPN hoặc tường lửa.",
+            "Windows reported a general failure. Check the cable, Wi-Fi, VPN or firewall."
+        )),
+        IP_STATUS_BASE..IP_GENERAL_FAILURE => io::Error::other(trf!("Windows báo mã lỗi {code}", "Windows reported error code {code}")),
         _ => io::Error::from_raw_os_error(code as i32),
     }
 }
