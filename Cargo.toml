@@ -1,0 +1,60 @@
+[package]
+name = "hopre"
+version = "0.7.0"
+authors = ["lploi91"]
+homepage = "https://github.com/lploi91"
+edition = "2024"
+rust-version = "1.95"
+description = "Theo dõi traceroute tới nhiều đích cùng lúc và so sánh khi đường đi thay đổi"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+dns-lookup = "4"
+idna = "1"
+egui = { version = "0.38", default-features = false, features = ["default_fonts"] }
+png = "0.18"
+rusqlite = { version = "0.44", features = ["bundled"] }
+# `ring` dựng được cho Windows mà không cần thêm công cụ, khác với bộ mã hoá mặc định của rustls.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde_json = "1"
+ureq = { version = "3.6", default-features = false, features = ["json", "platform-verifier", "rustls-no-provider", "win-system-proxy"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dirs = "6"
+# Vẽ qua Vulkan (wgpu) chứ không qua OpenGL (glow): trong phiên GNOME Remote Desktop, OpenGL của NVIDIA không chạy
+# nên phải vẽ bằng CPU, tốn gấp bảy tới mười lần.
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "links", "wayland", "wgpu", "x11"] }
+nix = { version = "0.31", features = ["net", "poll", "socket", "time", "uio"] }
+# GNOME trên Wayland không tự vẽ thanh tiêu đề; phần đó nằm trong tính năng mặc định của winit.
+winit = "0.30"
+zbus = "5"
+
+[target.'cfg(windows)'.dependencies]
+# Trên Windows, chương trình tự vẽ bằng CPU để máy nào cũng mở được, nên không cần `eframe`.
+egui-winit = { version = "0.38", default-features = false, features = ["clipboard", "links"] }
+windows-sys = { version = "0.61", features = [
+    "Wdk_System_SystemServices", "Win32_Graphics_Gdi", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+
+# Phần cho trình đọc màn hình cần `combase.dll`, mà Windows 7 không có tệp đó.
+[target.'cfg(all(windows, not(target_vendor = "win7")))'.dependencies]
+egui-winit = { version = "0.38", default-features = false, features = ["accesskit"] }
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["snapshot", "wgpu"] }
+image = { version = "0.25", default-features = false }
+tempfile = "3"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+lto = "thin"
+
+[build-dependencies]
+winresource = "0.1"
